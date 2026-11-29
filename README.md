@@ -2,7 +2,11 @@
 
 Your paperwork, money and opportunities, in one place.
 
-Daykeep is a private, single-user app that combines a document inbox, bill and subscription reminders, return and warranty tracking, and website opportunity monitoring. It runs on your own PC or Android phone through Termux. The interface works in a browser and can be added to your phone's home screen. This release is a local web app, not a standalone Android APK.
+Daykeep is a private, single-user app combining a document inbox, bill and subscription reminders, return and warranty tracking, and website opportunity monitoring.
+
+The **Android app** bundles everything it needs on your phone: local storage, document scanning, reminders and background page checks. No Termux or separate server is required. Install the signed APK and see [the Android guide](docs/android.md).
+
+The **desktop/Termux edition** remains available as a local web app. Its setup is below. Android and desktop share the same records and portable backup format; they do not automatically sync.
 
 ## What you can do
 
@@ -58,7 +62,7 @@ Website checking supports text returned by public HTTP(S) pages. Login-only page
 - Data stays in `~/.local/share/daykeep` unless `DAYKEEP_DATA_DIR` is set. It is separate from the app source and updates.
 - Local passwords are hashed. Sessions use HttpOnly, SameSite cookies and mutations require a CSRF token.
 - Documents and saved integration credentials are not encrypted at rest by Daykeep. Use your device's disk encryption and protect its account.
-- No telemetry, analytics or advertising. Watches make outbound requests to your chosen websites. IMAP and ntfy connections are only used when configured.
+- No advertising or Daykeep analytics. Android OCR processes documents on-device; Google ML Kit may send SDK performance/utilization metrics, without sending document images or recognized text. The desktop edition does not include ML Kit. Watches contact your chosen websites; IMAP and ntfy are only used when configured.
 - Reminder dates use the timezone chosen in Settings, defaulting to Europe/London. The server must be running for scheduled work.
 - Run one server process for a data directory. Backups and scheduled job state survive normal restarts.
 
@@ -71,4 +75,4 @@ node --check daykeep/static/app.js
 node --check daykeep/static/sw.js
 ```
 
-Read [architecture](docs/architecture.md), [setup](docs/setup.md), and [CSV format](docs/statement-import.md). Source is under the MIT license; dependencies retain their respective licenses.
+Read [architecture](docs/architecture.md), [setup](docs/setup.md), and [CSV format](docs/statement-import.md). Source is under the MIT license; dependencies retain their respective licenses. Android includes the bundled ML Kit model; see [third-party notices](docs/third-party-notices.md).

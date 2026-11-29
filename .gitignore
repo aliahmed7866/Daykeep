@@ -1,0 +1,27 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+.env.*
+!.env.example
+data/
+*.sqlite*
+*.db*
+uploads/
+*.log
+*.zip
+.preview-data/
+.openai/
+node_modules/
+dist/
+
+# Android builds and private signing material
+android/.gradle/
+android/local.properties
+android/**/build/
+*.jks
+*.keystore
+*.p12
+keystore.properties
+.signing/

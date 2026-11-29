@@ -1,0 +1,34 @@
+name: Android
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', 'daykeep/**', 'tests/**', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['android/**', 'daykeep/**', 'tests/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Native interface tests
+        run: node tests/test_native_frontend.cjs
+      - name: Build and lint
+        working-directory: android
+        run: ./gradlew --no-daemon assembleDebug lintDebug assembleDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Daykeep-development-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14

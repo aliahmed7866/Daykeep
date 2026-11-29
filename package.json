@@ -1,0 +1,10 @@
+{
+  "name": "daykeep",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Private life admin, opportunities, receipts and recurring bills",
+  "scripts": {
+    "dev": "python scripts/preview.py",
+    "check": "node --check daykeep/static/app.js && node --check daykeep/static/sw.js"
+  }
+}

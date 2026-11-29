@@ -1,0 +1,69 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+android {
+    namespace 'uk.daykeep.app'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'uk.daykeep.app'
+        minSdk 26
+        targetSdk 35
+        versionCode 10000
+        versionName '1.0.0'
+        ndk { abiFilters.addAll((providers.gradleProperty('daykeepAbis').orElse('arm64-v8a,x86_64').get()).split(',')) }
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    signingConfigs {
+        personal {
+            def keystore = System.getenv('DAYKEEP_KEYSTORE')
+            if (keystore) {
+                storeFile file(keystore)
+                storePassword System.getenv('DAYKEEP_STORE_PASSWORD')
+                keyAlias System.getenv('DAYKEEP_KEY_ALIAS') ?: 'daykeep'
+                keyPassword System.getenv('DAYKEEP_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (System.getenv('DAYKEEP_KEYSTORE')) signingConfig signingConfigs.personal
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    sourceSets {
+        main.assets.srcDir layout.buildDirectory.dir('generated/daykeepAssets')
+    }
+    buildFeatures { buildConfig true }
+    packaging { jniLibs { useLegacyPackaging = false } }
+}
+chaquopy {
+    defaultConfig {
+        version '3.12'
+        buildPython System.getenv('DAYKEEP_BUILD_PYTHON') ?: 'python3'
+        pip {
+            install 'pypdf==6.21.4'
+            install 'tzdata==2026.6'
+        }
+    }
+    sourceSets {
+        main { srcDir '../../'; include 'daykeep/**/*.py'; exclude '**/__pycache__/**' }
+    }
+}
+// Package the same interface as desktop, without development or user data.
+tasks.register('syncDaykeepAssets', Sync) {
+    from('../../daykeep/static')
+    into(layout.buildDirectory.dir('generated/daykeepAssets/static'))
+    exclude 'sw.js'
+}
+tasks.named('preBuild').configure { dependsOn 'syncDaykeepAssets' }
+dependencies {
+    implementation 'androidx.exifinterface:exifinterface:1.3.7'
+    implementation 'androidx.work:work-runtime:2.10.1'
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test:rules:1.6.1'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test.espresso:espresso-core:3.6.1'
+}

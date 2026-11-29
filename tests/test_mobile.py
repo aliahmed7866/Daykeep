@@ -1,0 +1,274 @@
+"""Exercise the exact in-process bridge used by the standalone Android app."""
+import base64
+from datetime import datetime, timezone
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+from daykeep import mobile
+from daykeep.db import Repository
+
+
+class MobileTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.environment = patch.dict(os.environ, {}, clear=False)
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        self.directory = Path(self.temporary.name) / 'data'
+        result = json.loads(mobile.initialize(str(self.directory)))
+        self.assertEqual(result['status'], 200)
+        self.repo = Repository(self.directory)
+
+    def call(self, method, path, payload=None):
+        return json.loads(mobile.dispatch(method, path, json.dumps(payload or {})))
+
+    def item(self, **extra):
+        result = self.call('POST', '/api/items', {'kind': 'bill', 'title': 'Phone bill', 'due_date': '2027-01-31', 'amount_minor': 999, **extra})
+        self.assertEqual(result['status'], 201, result)
+        return result['body']
+
+    def upload(self):
+        result = self.call('POST', '/api/documents', {'filename': 'bill.txt', 'content_base64': base64.b64encode(b'Broadband renewal\nDue by 2027-03-02\nTotal GBP 29.99').decode()})
+        self.assertEqual(result['status'], 201, result)
+        return result['body']
+
+    def test_mobile_imports_without_web_dependencies(self):
+        code = '''
+import sys
+class BlockWebImports:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split('.')[0] in {'fastapi', 'starlette', 'pydantic', 'uvicorn'}:
+            raise RuntimeError('Forbidden web dependency: ' + fullname)
+sys.meta_path.insert(0, BlockWebImports())
+from daykeep import mobile
+from daykeep import domain
+print('portable')
+'''
+        result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('portable', result.stdout)
+
+    def test_native_session_and_capabilities(self):
+        session = self.call('GET', '/api/session')['body']
+        self.assertTrue(session['authenticated'])
+        self.assertFalse(session['setup_required'])
+        self.assertEqual(session['csrf_token'], 'native')
+        state = self.call('GET', '/api/state')['body']
+        self.assertTrue(state['capabilities']['native'])
+        self.assertTrue(state['capabilities']['background'])
+        self.assertEqual(state['capabilities']['version'], '1.0.0')
+        self.assertFalse(self.repo.has_password())
+
+    def test_crud_recurring_deadline_and_history(self):
+        item = self.item(recurrence='monthly')
+        url = '/api/items/' + item['id']
+        self.assertEqual(self.call('POST', url + '/complete')['body']['due_date'], '2027-02-28')
+        self.assertEqual(self.call('POST', url + '/complete')['body']['due_date'], '2027-03-31')
+        changed = self.call('PATCH', url, {'amount_minor': 1099})
+        self.assertEqual(changed['body']['amount_minor'], 1099)
+        self.assertEqual(len(self.repo.list('history')), 3)
+        self.assertEqual(self.call('DELETE', url)['status'], 200)
+        self.assertEqual(self.call('PATCH', url, {'title': 'Gone'})['status'], 404)
+
+    def test_document_review_download_link_and_delete(self):
+        document = self.upload()
+        duplicate = self.upload()
+        self.assertEqual(duplicate['id'], document['id'])
+        self.assertNotIn('storage_path', document)
+        self.assertEqual(self.repo.list('items'), [])
+        item = self.item(document_id=document['id'])
+        self.assertEqual(self.call('DELETE', '/api/documents/' + document['id'])['status'], 409)
+        exported = json.loads(mobile.export_file('/api/documents/' + document['id'] + '/download'))
+        self.assertEqual(exported['filename'], 'bill.txt')
+        self.assertIn(b'Broadband renewal', Path(exported['path']).read_bytes())
+        self.assertEqual(Path(exported['path']).parent, self.repo.uploads_dir)
+        self.call('DELETE', '/api/items/' + item['id'])
+        self.assertEqual(self.call('DELETE', '/api/documents/' + document['id'])['status'], 200)
+        self.assertFalse(Path(exported['path']).exists())
+
+    def test_watch_validation_and_settings_secrets(self):
+        self.assertEqual(self.call('POST', '/api/watches', {'title': 'Unsafe', 'url': 'http://127.0.0.1'})['status'], 422)
+        result = self.call('POST', '/api/watches', {'title': 'Jobs', 'url': 'https://example.com/jobs', 'include_terms': 'remote'})
+        self.assertEqual(result['status'], 201)
+        identifier = result['body']['id']
+        self.assertFalse(self.call('PATCH', '/api/watches/' + identifier, {'enabled': False})['body']['enabled'])
+        self.assertEqual(self.call('DELETE', '/api/watches/' + identifier)['status'], 200)
+        self.call('PATCH', '/api/settings', {'imap_password': 'secret', 'ntfy_token': 'token'})
+        result = self.call('GET', '/api/state')
+        self.assertNotIn('secret', json.dumps(result))
+        self.assertTrue(result['body']['settings']['imap_password_configured'])
+
+    def test_csv_recurring_candidates_do_not_auto_create(self):
+        csv = 'date,description,amount\n2026-08-10,Music,-9.99\n2026-09-10,Music,-9.99\n2026-10-10,Music,-11.99\n'
+        result = self.call('POST', '/api/import/transactions', {'csv_text': csv})
+        self.assertEqual(result['status'], 200)
+        self.assertEqual(result['body']['imported'], 3)
+        self.assertEqual(result['body']['suggestions'][0]['price_change_minor'], 200)
+        self.assertEqual(self.repo.list('items'), [])
+        self.assertEqual(self.call('POST', '/api/import/transactions', {'csv_text': csv})['body']['duplicates'], 3)
+
+    def test_background_bounds_and_native_delivery_independent_of_ntfy(self):
+        notice = self.repo.notify('Due today', 'Phone bill', kind='reminder')
+        self.repo.patch('notifications', notice['id'], {'delivered': True})
+        read_notice = self.repo.notify('Read', 'Skip this')
+        self.repo.patch('notifications', read_notice['id'], {'read': True})
+        with patch('daykeep.automation.run_cycle') as run:
+            values = json.loads(mobile.background_tick())
+            run.assert_called_once()
+            self.assertEqual(run.call_args.kwargs, {'max_watch_checks': 2, 'max_delivery_attempts': 1, 'budget_seconds': 35})
+        self.assertEqual([x['id'] for x in values], [notice['id']])
+        self.assertTrue(values[0]['delivered'])
+        self.assertEqual(json.loads(mobile.pending_notification(notice['id']))['id'], notice['id'])
+        self.assertTrue(json.loads(mobile.ack_notification(notice['id']))['ok'])
+        current = self.repo.get('notifications', notice['id'])
+        self.assertTrue(current['native_delivered'])
+        self.assertTrue(current['delivered'])
+        self.assertIsNone(json.loads(mobile.pending_notification(notice['id'])))
+        with patch('daykeep.automation.run_cycle'):
+            self.assertEqual(json.loads(mobile.background_tick()), [])
+
+    def test_real_native_tick_creates_due_reminder_without_server(self):
+        from zoneinfo import ZoneInfo
+        today = datetime.now(timezone.utc).astimezone(ZoneInfo('Europe/London')).date().isoformat()
+        item = self.item(due_date=today)
+        notices = json.loads(mobile.background_tick())
+        linked = [notice for notice in notices if notice.get('item_id') == item['id']]
+        self.assertEqual(len(linked), 1)
+        mobile.ack_notification(linked[0]['id'])
+        self.assertEqual(json.loads(mobile.background_tick()), [])
+
+    def test_user_read_is_rechecked_before_native_delivery(self):
+        notice = self.repo.notify('Reminder', 'A task')
+        self.assertIsNotNone(json.loads(mobile.pending_notification(notice['id'])))
+        self.call('POST', '/api/notifications/' + notice['id'] + '/read')
+        self.assertIsNone(json.loads(mobile.pending_notification(notice['id'])))
+
+    def test_backup_restore_atomic_and_excludes_connections(self):
+        document = self.upload()
+        item = self.item(document_id=document['id'])
+        self.call('PATCH', '/api/settings', {'imap_password': 'mail-secret', 'ntfy_token': 'push-secret'})
+        export = json.loads(mobile.export_file('/api/backup'))
+        self.assertNotIn('error', export)
+        # Copy outside the live directory; native SAF import does the same.
+        saved = Path(self.temporary.name) / 'saved.zip'
+        saved.write_bytes(Path(export['path']).read_bytes())
+        with zipfile.ZipFile(saved) as archive:
+            db = archive.read('daykeep.sqlite3')
+            self.assertNotIn(b'mail-secret', db)
+            self.assertNotIn(b'push-secret', db)
+        self.call('DELETE', '/api/items/' + item['id'])
+        result = json.loads(mobile.restore_backup_file(str(saved)))
+        self.assertEqual(result['status'], 200, result)
+        self.assertTrue(result['body']['restored'])
+        restored = Repository(self.directory)
+        self.assertIsNotNone(restored.get('items', item['id']))
+        self.assertEqual(restored.get_settings(include_secrets=True)['imap_password'], '')
+        self.assertEqual(restored.get_settings(include_secrets=True)['ntfy_token'], '')
+        self.assertFalse(restored.has_password())
+        source = json.loads(mobile.export_file('/api/documents/' + document['id'] + '/download'))
+        self.assertTrue(Path(source['path']).is_file())
+        self.assertFalse(mobile._previous_directory(self.directory).exists())
+
+    def test_bad_backup_keeps_existing_data(self):
+        item = self.item()
+        bad = Path(self.temporary.name) / 'bad.zip'
+        with zipfile.ZipFile(bad, 'w') as archive:
+            archive.writestr('manifest.json', '{}')
+            archive.writestr('../escape', 'bad')
+        result = json.loads(mobile.restore_backup_file(str(bad)))
+        self.assertEqual(result['status'], 422)
+        self.assertIsNotNone(self.repo.get('items', item['id']))
+        self.assertFalse((Path(self.temporary.name) / 'escape').exists())
+
+    def test_restore_rename_failure_rolls_back_existing_data(self):
+        item = self.item()
+        backup = json.loads(mobile.export_file('/api/backup'))
+        saved = Path(self.temporary.name) / 'saved.zip'
+        saved.write_bytes(Path(backup['path']).read_bytes())
+        self.call('PATCH', '/api/items/' + item['id'], {'title': 'Keep this newer title'})
+        actual_rename = os.rename
+        def fail_new_directory(source, destination):
+            if Path(source).name.startswith('.data.restore-new-') and Path(destination) == self.directory:
+                raise OSError('simulated rename failure')
+            return actual_rename(source, destination)
+        with patch('daykeep.mobile.os.rename', side_effect=fail_new_directory):
+            result = json.loads(mobile.restore_backup_file(str(saved)))
+        self.assertEqual(result['status'], 422)
+        self.assertEqual(self.call('GET', '/api/state')['body']['items'][0]['title'], 'Keep this newer title')
+        self.assertFalse(mobile._previous_directory(self.directory).exists())
+
+    def test_calendar_and_json_exports_are_private_files(self):
+        item = self.item(title='Return, item; one', notes='First\nSecond')
+        exported = json.loads(mobile.export_file('/api/calendar.ics'))
+        calendar = Path(exported['path']).read_text()
+        self.assertIn('SUMMARY:Return\\, item\\; one', calendar)
+        self.assertIn(item['id'] + '@daykeep.local', calendar)
+        exported = json.loads(mobile.export_file('/api/export'))
+        data = json.loads(Path(exported['path']).read_text())
+        self.assertEqual(data['items'][0]['id'], item['id'])
+        self.assertEqual(set(data['settings']), {'timezone', 'reminder_days'})
+        self.assertIn('error', json.loads(mobile.export_file('/etc/passwd')))
+
+    def test_export_cleanup_never_deletes_originals(self):
+        document = self.upload()
+        original = json.loads(mobile.export_file('/api/documents/' + document['id'] + '/download'))
+        self.assertFalse(json.loads(mobile.release_export(original['path']))['released'])
+        self.assertTrue(Path(original['path']).is_file())
+        exported = json.loads(mobile.export_file('/api/export'))
+        self.assertTrue(json.loads(mobile.release_export(exported['path']))['released'])
+        self.assertFalse(Path(exported['path']).exists())
+        old = json.loads(mobile.export_file('/api/export'))
+        os.utime(old['path'], (1, 1))
+        mobile.initialize(str(self.directory))
+        self.assertFalse(Path(old['path']).exists())
+        self.assertTrue(Path(original['path']).is_file())
+
+    def test_background_ingestion_defers_expensive_ocr(self):
+        with patch('daykeep.extraction.extract_document') as extract:
+            saved = mobile._ingest_document(self.repo, 'scan.pdf', b'%PDF-1.7\nscanned input', extract=False)
+            extract.assert_not_called()
+        self.assertTrue(saved['deferred_extraction'])
+        self.assertEqual(saved['extraction_status'], 'manual')
+        with patch('daykeep.extraction.extract_document', return_value={'text': 'Reviewed', 'mime': 'application/pdf', 'extraction_status': 'ready', 'extraction_note': '', 'suggestions': {'title': 'Scanned bill'}}):
+            result = self.call('POST', '/api/documents/' + saved['id'] + '/extract')
+        self.assertEqual(result['status'], 200)
+        self.assertFalse(result['body']['deferred_extraction'])
+        self.assertEqual(result['body']['text'], 'Reviewed')
+
+    def test_background_network_does_not_block_ui_state(self):
+        import threading
+        started, release = threading.Event(), threading.Event()
+        def checking(*args, **kwargs):
+            started.set()
+            release.wait(5)
+        with patch('daykeep.automation.run_cycle', side_effect=checking):
+            worker = threading.Thread(target=mobile.background_tick)
+            worker.start()
+            try:
+                self.assertTrue(started.wait(2))
+                self.assertEqual(self.call('GET', '/api/state')['status'], 200)
+                self.assertEqual(self.call('POST', '/api/items', {'title': 'While checking'})['status'], 201)
+            finally:
+                release.set()
+                worker.join(5)
+        self.assertFalse(worker.is_alive())
+
+    def test_invalid_routes_and_payloads(self):
+        self.assertEqual(json.loads(mobile.dispatch('GET', 'https://evil.example/api/state'))['status'], 404)
+        self.assertEqual(json.loads(mobile.dispatch('POST', '/api/items', '[]'))['status'], 422)
+        self.assertEqual(json.loads(mobile.dispatch('POST', '/api/items', '{broken'))['status'], 422)
+        self.assertEqual(self.call('POST', '/api/items', {'title': 'Invalid', 'due_date': '2026-02-30'})['status'], 422)
+        self.assertEqual(self.call('DELETE', '/api/unknown')['status'], 404)
+
+
+if __name__ == '__main__':
+    unittest.main()
