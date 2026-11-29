@@ -32,26 +32,26 @@ jobs:
           name: Daykeep-development-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
-      - name: Exercise the installed app on Android 15
-        shell: bash
-        timeout-minutes: 15
+      - name: Prepare Android SDK command-line tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+      - name: Allow runner to use KVM
         run: |
-          set -euo pipefail
-          sdkmanager "emulator" "system-images;android-35;google_apis;x86_64"
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          echo no | avdmanager create avd -n daykeep -k "system-images;android-35;google_apis;x86_64" --force
-          "$ANDROID_HOME/emulator/emulator" -avd daykeep -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          emulator_pid=$!
-          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
-          timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == "1" ]]; do sleep 3; done'
-          (cd android && ./gradlew :app:connectedDebugAndroidTest) || {
-            python - <<'PY'
-          import glob
-          from xml.etree import ElementTree
-          for path in glob.glob("android/app/build/outputs/androidTest-results/connected/**/*.xml", recursive=True):
-              for case in ElementTree.parse(path).iter("testcase"):
+      - name: Run installed-app tests on Android 15
+        uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          script: cd android && ./gradlew :app:connectedDebugAndroidTest
+      - name: Report device results
+        if: always()
+        shell: python
+        run: |
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          for path in Path("android/app/build/outputs/androidTest-results").rglob("*.xml"):
+              for case in ET.parse(path).iter("testcase"):
+                  print(case.get("name"))
                   for failure in case.findall("failure"):
-                      print(case.get("name"), failure.get("message"), failure.text)
-          PY
-            exit 1
-          }
+                      print(failure.get("message"), failure.text)
