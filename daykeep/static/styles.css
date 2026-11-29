@@ -61,8 +61,7 @@
 .native-app .checkbox-label input[type=checkbox]{min-height:20px}
 @media(max-width:620px){
   .dashboard-grid{display:flex;flex-direction:column;gap:14px}.dashboard-grid>.panel,.dashboard-grid>.stack{width:100%}
-  .dashboard-grid:has(.review-callout) .stack{display:contents}
-  .dashboard-grid:has(.review-callout) .stack>*{width:100%}.dashboard-grid .review-callout{order:-1}
+  .dashboard-grid>.stack{grid-template-columns:1fr}.stack .action-strip{margin:0}
   .toolbar .filter-tabs{max-width:100%;align-items:center}
   .native-app .header-tools .icon-btn{height:48px;width:48px}
 }

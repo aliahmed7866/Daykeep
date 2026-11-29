@@ -68,12 +68,11 @@ function renderToday(){
   const day = new Date().toLocaleDateString('en-GB', {weekday:'long', day:'numeric', month:'long', timeZone:state.data.settings.timezone || 'Europe/London'});
   const links = [['file','Add document','upload'], ['money','Add bill','add-bill'], ['return','Track return','add-return'], ['watch','Watch a page','add-watch']];
   return heading(day,'Today',overdue.length ? `${overdue.length} overdue · ${week.length} due in the next 7 days` : week.length ? `${week.length} due in the next 7 days` : 'No deadlines in the next 7 days.', 'add-item', 'Add reminder') +
-    notificationPrompt() +
     `<div class="dashboard-grid"><section class="panel agenda"><div class="panel-head"><h2 class="panel-title">Your agenda</h2><a class="text-btn" href="/api/calendar.ics" download>${icon('calendar')} Calendar</a></div>
       <div class="panel-body">${due.length ? renderTimeline(due.slice(0,12)) : empty('calendar','No upcoming reminders','Add a due date, or share a bill or receipt with Daykeep.','add-item','Add a reminder')}
       ${due.length > 12 ? '<button class="btn secondary small" data-action="all-items">See all reminders</button>' : ''}</div></section>
-      <div class="stack">${pending ? `<section class="review-callout"><div>${icon('inbox')}<h2>Needs review</h2></div><p>${queue.documents.length} unfiled · ${queue.items.length} unconfirmed</p><button class="btn secondary small" data-action="review-queue">Review ${pending} ${pending===1?'item':'items'}</button></section>` : ''}
-      <section class="panel quick-actions"><div class="panel-head"><h2 class="panel-title">Quick add</h2></div><div class="shortcut-grid">${links.map(([symbol,label,action])=>`<button data-action="${action}">${icon(symbol)}<span>${label}</span></button>`).join('')}</div></section>
+      <div class="stack">${pending ? `<section class="review-callout"><div>${icon('inbox')}<h2>Needs review</h2></div><p>${[queue.documents.length && (queue.documents.length+' unfiled '+(queue.documents.length===1?'document':'documents')), queue.items.length && (queue.items.length+' unconfirmed '+(queue.items.length===1?'reminder':'reminders'))].filter(Boolean).join(' · ')}</p><button class="btn secondary small" data-action="review-queue">Review ${pending} ${pending===1?'item':'items'}</button></section>` : ''}
+      ${notificationPrompt()}<section class="panel quick-actions"><div class="panel-head"><h2 class="panel-title">Quick add</h2></div><div class="shortcut-grid">${links.map(([symbol,label,action])=>`<button data-action="${action}">${icon(symbol)}<span>${label}</span></button>`).join('')}</div></section>
       <section class="panel"><div class="panel-head"><h2 class="panel-title">Payments in 30 days</h2><button class="text-btn" data-action="payment-schedule">Schedule</button></div>
       <div class="forecast-total">${totalsHTML(totals(projectedPayments()), '—')}</div></section></div></div>`;
 }
