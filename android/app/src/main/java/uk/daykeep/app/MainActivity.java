@@ -78,7 +78,12 @@ public final class MainActivity extends Activity {
             String path=saved.getString("pendingExport"); if(path!=null) pendingExport=new File(path);
             pendingExportName=saved.getString("pendingExportName");
         }
-        handleIntent(getIntent());
+        if (saved != null && saved.containsKey("notification_route")
+                && DaykeepWorker.OPEN_NOTIFICATIONS.equals(getIntent().getAction())) {
+            pendingRoute = saved.getString("notification_route", "");
+        } else {
+            handleIntent(getIntent());
+        }
         executor.execute(()->{
             try { RuntimeBridge.get(this).initialize(); runOnUiThread(this::openInterface); DaykeepApp.checkSoon(this); }
             catch(Exception error) { runOnUiThread(()->{progress.setVisibility(View.GONE);message.setText("Daykeep could not open. Your stored records have not been deleted.\n\nClose the app and try again.");}); }
@@ -225,7 +230,6 @@ public final class MainActivity extends Activity {
         if (DaykeepWorker.OPEN_NOTIFICATIONS.equals(intent.getAction())) {
             String id = intent.getStringExtra("daykeep_notification_id");
             pendingRoute = id != null && id.matches("[a-f0-9]{32}") ? "#notifications/" + id : "#notifications";
-            setIntent(new Intent(this, MainActivity.class));
         } else if (Intent.ACTION_SEND.equals(intent.getAction())) {
             sharedIntent = new Intent(intent);
         }
@@ -271,7 +275,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();notificationStatusChanged();}
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);if(code==NOTIFICATIONS){notificationStatusChanged();DaykeepApp.checkSoon(this);}}
     @Override public void onBackPressed(){if(web!=null&&trustedPage)web.evaluateJavascript("window.DaykeepNativeBack ? window.DaykeepNativeBack() : false",value->{if(!"true".equals(value))super.onBackPressed();});else super.onBackPressed();}
-    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);if(pendingExport!=null)state.putString("pendingExport",pendingExport.getPath());state.putString("pendingExportName",pendingExportName);}
+    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("notification_route",pendingRoute);if(pendingExport!=null)state.putString("pendingExport",pendingExport.getPath());state.putString("pendingExportName",pendingExportName);}
     WebView webViewForTests(){return web;}
     @Override protected void onDestroy(){if(fileCallback!=null){fileCallback.onReceiveValue(null);fileCallback=null;}trustedPage=false;if(web!=null){web.removeJavascriptInterface("DaykeepNative");container.removeView(web);web.destroy();web=null;}executor.shutdown();super.onDestroy();}
 }
