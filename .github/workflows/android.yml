@@ -32,3 +32,26 @@ jobs:
           name: Daykeep-development-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
+      - name: Exercise the installed app on Android 15
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          sdkmanager "emulator" "system-images;android-35;google_apis;x86_64"
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          echo no | avdmanager create avd -n daykeep -k "system-images;android-35;google_apis;x86_64" --force
+          "$ANDROID_HOME/emulator/emulator" -avd daykeep -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == "1" ]]; do sleep 3; done'
+          (cd android && ./gradlew :app:connectedDebugAndroidTest) || {
+            python - <<'PY'
+          import glob
+          from xml.etree import ElementTree
+          for path in glob.glob("android/app/build/outputs/androidTest-results/connected/**/*.xml", recursive=True):
+              for case in ElementTree.parse(path).iter("testcase"):
+                  for failure in case.findall("failure"):
+                      print(case.get("name"), failure.get("message"), failure.text)
+          PY
+            exit 1
+          }
