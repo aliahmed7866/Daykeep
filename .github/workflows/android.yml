@@ -34,6 +34,9 @@ jobs:
           retention-days: 14
       - name: Prepare Android SDK command-line tools
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
       - name: Allow runner to use KVM
         run: |
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
