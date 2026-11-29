@@ -107,6 +107,13 @@ class WatchTests(unittest.TestCase):
             with patch('daykeep.automation.safe_request', return_value=self.response(html)):
                 automation.check_watch(self.repo, self.watch)
         self.assertFalse(self.repo.list('notifications'))
+    def test_price_watch_ignores_footer_changes_but_reports_lower_price(self):
+        for price, footer in [(499,'Monday'),(499,'Tuesday'),(489,'Wednesday')]:
+            html = f'<h1>Laptop</h1><p>In stock £{price}</p><p>{footer}</p>'
+            with patch('daykeep.automation.safe_request',return_value=self.response(html)):
+                automation.check_watch(self.repo,self.watch)
+        self.assertEqual(len(self.repo.list('notifications')), 2)
+
     def test_matching_page_can_disappear_and_reappear(self):
         for html in ['Laptop in stock £499', 'Laptop sold out £499', 'Laptop in stock £499']:
             with patch('daykeep.automation.safe_request', return_value=self.response(html)):

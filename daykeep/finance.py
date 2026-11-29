@@ -12,7 +12,7 @@ import json
 import re
 
 
-def advance_due_date(due_date, recurrence, anchor_day=None):
+def advance_due_date(due_date, recurrence, anchor_day=None, anchor_month=None):
     current = date.fromisoformat(due_date)
     if recurrence == 'none':
         return due_date
@@ -22,13 +22,43 @@ def advance_due_date(due_date, recurrence, anchor_day=None):
         year = current.year + (current.month == 12)
         month = current.month % 12 + 1
     elif recurrence == 'yearly':
-        year, month = current.year + 1, current.month
+        year, month = current.year + 1, anchor_month or current.month
     else:
         raise ValueError('Choose none, weekly, monthly or yearly recurrence.')
     anchor = int(anchor_day or current.day)
     if anchor < 1 or anchor > 31:
         raise ValueError('Anchor day must be between 1 and 31.')
     return date(year, month, min(anchor, calendar.monthrange(year, month)[1])).isoformat()
+
+
+def payment_schedule(items, start, days=30):
+    """Project occurrences on [start, start + days), including overdue series."""
+    end = start + timedelta(days=days)
+    payments = []
+    for item in items:
+        if (item.get('kind') not in {'bill', 'subscription'} or item.get('status') != 'active'
+                or not item.get('confirmed') or not item.get('due_date')):
+            continue
+        due = date.fromisoformat(item['due_date'])
+        recurrence = item.get('recurrence', 'none')
+        anchor = item.get('anchor_day') or due.day
+        month = item.get('anchor_month') or due.month
+        if due < start:
+            if recurrence == 'none':
+                continue
+            if recurrence == 'weekly':
+                due += timedelta(weeks=((start - due).days + 6) // 7)
+            else:
+                first_month = month if recurrence == 'yearly' else start.month
+                due = date(start.year, first_month, min(anchor, calendar.monthrange(start.year, first_month)[1]))
+                if due < start:
+                    due = date.fromisoformat(advance_due_date(due.isoformat(), recurrence, anchor, month))
+        while due < end:
+            payments.append({'item_id': item['id'], 'date': due.isoformat()})
+            if recurrence == 'none':
+                break
+            due = date.fromisoformat(advance_due_date(due.isoformat(), recurrence, anchor, month))
+    return sorted(payments, key=lambda entry: (entry['date'], entry['item_id']))
 
 
 def _parse_date(value, row_number):

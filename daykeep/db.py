@@ -23,6 +23,10 @@ def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+class CompletionConflict(ValueError):
+    pass
+
+
 class Repository:
     def __init__(self, data_dir=None):
         self.data_dir = Path(data_dir or os.environ.get("DAYKEEP_DATA_DIR") or Path.home() / ".local/share/daykeep").expanduser().resolve()
@@ -110,6 +114,45 @@ class Repository:
         with self.connection() as con:
             cursor = con.execute("DELETE FROM records WHERE collection=? AND id=?", (kind, identifier))
         return cursor.rowcount > 0
+
+    def complete_item(self, identifier, payload):
+        """Record one occurrence and its history in the same SQLite transaction."""
+        from .finance import advance_due_date
+
+        if set(payload) - {"expected_due_date"}:
+            raise ValueError("Unknown payment completion fields.")
+        with self.lock, self.connection() as con:
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute("SELECT payload FROM records WHERE collection='items' AND id=?", (identifier,)).fetchone()
+            if row is None:
+                raise KeyError(identifier)
+            item = json.loads(row["payload"])
+            if not item.get("confirmed"):
+                raise CompletionConflict("Confirm the details before completing this item.")
+            if item["status"] != "active":
+                raise CompletionConflict("This item is no longer active.")
+            due = item.get("due_date")
+            if "expected_due_date" in payload and payload["expected_due_date"] != due:
+                raise CompletionConflict("The due date has already changed. Reopen the item to see its next payment.")
+            if item.get("recurrence", "none") != "none" and due:
+                item["due_date"] = advance_due_date(due, item["recurrence"], item.get("anchor_day"), item.get("anchor_month"))
+            else:
+                item["status"] = "completed"
+            item["updated_at"] = utcnow()
+            event = {"id": uuid.uuid4().hex, "item_id": identifier, "event": "completed", "due_date": due,
+                     "amount_minor": item.get("amount_minor"), "currency": item["currency"], "created_at": item["updated_at"]}
+            con.execute("INSERT INTO records VALUES ('history',?,?)", (event["id"], json.dumps(event)))
+            con.execute("UPDATE records SET payload=? WHERE collection='items' AND id=?", (json.dumps(item), identifier))
+        return item
+
+    def agenda_state(self):
+        from zoneinfo import ZoneInfo
+        from .finance import payment_schedule
+
+        settings = self.get_settings()
+        items = self.list("items")
+        today = datetime.now(ZoneInfo(settings["timezone"])).date()
+        return {"settings": settings, "items": items, "payment_schedule": payment_schedule(items, today)}
 
     def get_settings(self, include_secrets=False):
         with self.connection() as con:

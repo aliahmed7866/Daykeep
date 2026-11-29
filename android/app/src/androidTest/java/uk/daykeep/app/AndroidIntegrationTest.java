@@ -53,19 +53,76 @@ public class AndroidIntegrationTest {
         finally{file.delete();}
     }
 
+    private static String evaluate(ActivityScenario<MainActivity> scenario, String js) throws Exception {
+        CountDownLatch ready = new CountDownLatch(1);
+        AtomicReference<String> result = new AtomicReference<>("");
+        scenario.onActivity(activity -> {
+            android.webkit.WebView view = activity.webViewForTests();
+            if (view == null) { ready.countDown(); return; }
+            view.evaluateJavascript(js, value -> { result.set(value); ready.countDown(); });
+        });
+        assertTrue(ready.await(10, TimeUnit.SECONDS));
+        return result.get();
+    }
+
+    private static void awaitUi(ActivityScenario<MainActivity> scenario, String condition) throws Exception {
+        long deadline = android.os.SystemClock.elapsedRealtime() + 60000;
+        do {
+            if ("true".equals(evaluate(scenario, condition))) return;
+            Thread.sleep(150);
+        } while (android.os.SystemClock.elapsedRealtime() < deadline);
+        fail("Daykeep screen did not satisfy " + condition + ": " + evaluate(scenario, "document.body.innerText"));
+    }
+
     @Test public void bundledInterfaceLoadsAndNativeBridgeRenders() throws Exception {
-        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)) {
-            String content="";
-            long deadline=System.currentTimeMillis()+60000;
-            while(System.currentTimeMillis()<deadline){
-                CountDownLatch ready=new CountDownLatch(1);AtomicReference<String> value=new AtomicReference<>("");
-                scenario.onActivity(activity->{android.webkit.WebView view=activity.webViewForTests();if(view==null){ready.countDown();return;}view.evaluateJavascript("document.body.innerText",result->{value.set(result);ready.countDown();});});
-                assertTrue(ready.await(5,TimeUnit.SECONDS)); content=value.get();
-                if(content.contains("Make room for")||content.contains("Your inbox"))break;
-                Thread.sleep(250);
-            }
-            assertTrue("Bundled interface did not render: "+content,content.contains("Daykeep")&&content.contains("Make room for"));
-            assertFalse(content.contains("Termux"));
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitUi(scenario, "document.body.innerText.includes('Your agenda')");
+            assertTrue(evaluate(scenario, "document.body.innerText").contains("Daykeep"));
+            evaluate(scenario, "document.querySelector('[data-action=add-item]').click()");
+            awaitUi(scenario, "document.querySelector('dialog[open] form[data-form=item]') !== null");
         }
+    }
+
+    @Test public void receiptCanBeFiledFromTheReviewQueue() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        RuntimeBridge bridge = RuntimeBridge.get(context);
+        JSONObject payload = new JSONObject().put("filename","Filing-check.txt")
+                .put("content_base64","UmVjZWlwdA==");
+        String id = new JSONObject(bridge.call("dispatch","POST","/api/documents",payload.toString()).toString())
+                .getJSONObject("body").getString("id");
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            awaitUi(scenario,"document.querySelector('[data-action=review-queue]') !== null");
+            evaluate(scenario,"document.querySelector('[data-action=review-queue]').click()");
+            evaluate(scenario,"document.querySelector('[data-action=review-document][data-id=\"" + id + "\"]').click()");
+            awaitUi(scenario,"document.querySelector('dialog[open] [data-action=file-document]') !== null");
+            evaluate(scenario,"document.querySelector('[data-action=file-document]').click()");
+            awaitUi(scenario,"!document.querySelector('dialog[open]') && !document.querySelector('[data-action=review-document][data-id=\"" + id + "\"]')");
+            String records = bridge.call("dispatch","GET","/api/documents","{}").toString();
+            assertTrue(records.contains("\"reviewed\":true"));
+        } finally { bridge.call("dispatch","DELETE","/api/documents/" + id,"{}"); }
+    }
+
+    @Test public void notificationOpensItsSpecificReminder() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        RuntimeBridge bridge = RuntimeBridge.get(context);
+        String today = java.time.LocalDate.now(java.time.ZoneId.of("Europe/London")).toString();
+        JSONObject input = new JSONObject().put("title","Notification routing check").put("due_date",today);
+        String id = new JSONObject(bridge.call("dispatch","POST","/api/items",input.toString()).toString())
+                .getJSONObject("body").getString("id");
+        try {
+            bridge.call("background_tick");
+            org.json.JSONArray notes = new JSONObject(bridge.call("dispatch","GET","/api/notifications","{}").toString())
+                    .getJSONObject("body").getJSONArray("notifications");
+            String noteId = null;
+            for (int i=0; i<notes.length(); i++) {
+                if (id.equals(notes.getJSONObject(i).optString("item_id"))) noteId = notes.getJSONObject(i).getString("id");
+            }
+            assertNotNull(noteId);
+            android.content.Intent open = new android.content.Intent(context,MainActivity.class)
+                    .setAction(DaykeepWorker.OPEN_NOTIFICATIONS).putExtra("daykeep_notification_id",noteId);
+            try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(open)) {
+                awaitUi(scenario,"document.querySelector('dialog[open] input[name=title]')?.value === 'Notification routing check'");
+            }
+        } finally { bridge.call("dispatch","DELETE","/api/items/" + id,"{}"); }
     }
 }

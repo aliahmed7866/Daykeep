@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import calendar
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import hmac
@@ -23,11 +22,11 @@ import time
 from urllib.parse import urlsplit
 import uuid
 
-from .db import Repository, utcnow
+from .db import CompletionConflict, Repository, utcnow
 from .domain import (_text, _validate_item, _validate_watch, _validate_settings,
                      _public_document, _calendar_escape, _fold_line)
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 MAX_UPLOAD = 12 * 1024 * 1024
 MAX_JSON = 17 * 1024 * 1024
 _lock = threading.RLock()
@@ -186,33 +185,6 @@ def _extract_saved(repo, document):
     return repo.patch("documents", document["id"], changes)
 
 
-def _complete_item(repo, identifier):
-    item = _record(repo, "items", identifier)
-    if not item.get("confirmed"):
-        raise ApiError(409, "Confirm the details before completing this item.")
-    if item["status"] != "active":
-        raise ApiError(409, "This item is not active.")
-    old_due = item.get("due_date")
-    if item["recurrence"] != "none" and old_due:
-        current = date.fromisoformat(old_due)
-        anchor = item.get("anchor_day") or current.day
-        if item["recurrence"] == "weekly":
-            following = current + timedelta(days=7)
-        elif item["recurrence"] == "monthly":
-            year, month = current.year + (current.month == 12), current.month % 12 + 1
-            following = date(year, month, min(anchor, calendar.monthrange(year, month)[1]))
-        else:
-            year, month = current.year + 1, item.get("anchor_month") or current.month
-            following = date(year, month, min(anchor, calendar.monthrange(year, month)[1]))
-        item["due_date"] = following.isoformat()
-    else:
-        item["status"] = "completed"
-    item["updated_at"] = utcnow()
-    repo.save("history", {"id": uuid.uuid4().hex, "item_id": identifier, "event": "completed", "due_date": old_due,
-                          "amount_minor": item.get("amount_minor"), "currency": item["currency"], "created_at": utcnow()})
-    return repo.save("items", item)
-
-
 def _export_data(repo):
     return {"format": "daykeep-export", "version": 1, "exported_at": utcnow(),
             "items": repo.list("items"), "documents": repo.public_documents(), "watches": repo.list("watches"),
@@ -246,8 +218,8 @@ def _dispatch(method, path, payload):
     if path == "/api/health" and method == "GET":
         return {"status": "ok", "version": VERSION}, 200
     if path == "/api/state" and method == "GET":
-        return {"items": repo.list("items"), "documents": repo.public_documents(), "watches": repo.list("watches"),
-                "notifications": repo.list("notifications"), "settings": repo.get_settings(), "capabilities": _capabilities()}, 200
+        return {**repo.agenda_state(), "documents": repo.public_documents(), "watches": repo.list("watches"),
+                "notifications": repo.list("notifications"), "capabilities": _capabilities()}, 200
     if path == "/api/items":
         if method == "GET":
             return {"items": repo.list("items")}, 200
@@ -258,7 +230,12 @@ def _dispatch(method, path, payload):
     if len(parts) >= 3 and parts[:2] == ["api", "items"]:
         identifier = parts[2]
         if len(parts) == 4 and parts[3] == "complete" and method == "POST":
-            return _complete_item(repo, identifier), 200
+            try:
+                return repo.complete_item(identifier, payload), 200
+            except KeyError:
+                raise ApiError(404, "That reminder was not found.") from None
+            except CompletionConflict as exc:
+                raise ApiError(409, str(exc)) from None
         if len(parts) == 3:
             old = _record(repo, "items", identifier)
             if method == "PATCH":
@@ -286,6 +263,13 @@ def _dispatch(method, path, payload):
             except (binascii.Error, ValueError):
                 raise ValueError("The uploaded file is not valid base64.") from None
             return _public_document(_ingest_document(repo, payload["filename"], content)), 201
+    if len(parts) == 4 and parts[:2] == ["api", "documents"] and parts[3] == "review" and method == "POST":
+        if set(payload) != {"reviewed"} or not isinstance(payload["reviewed"], bool):
+            raise ValueError("Choose whether this document has been reviewed.")
+        document = repo.patch("documents", parts[2], payload)
+        if document is None:
+            raise ApiError(404, "That document was not found.")
+        return _public_document(document), 200
     if len(parts) == 4 and parts[:2] == ["api", "documents"] and parts[3] == "extract" and method == "POST":
         return _public_document(_extract_saved(repo, _record(repo, "documents", parts[2]))), 200
     if len(parts) == 3 and parts[:2] == ["api", "documents"] and method == "DELETE":
@@ -427,8 +411,35 @@ def release_export(path):
 
 
 def _pending(repo, identifier=None):
-    values = [repo.get("notifications", identifier)] if identifier else repo.list("notifications")
-    return [value for value in values if value and not value.get("read") and not value.get("native_delivered")]
+    # notification_keys also identifies the original due date for 1.0 backups.
+    # Only the newest stage for a given deadline is appropriate for delivery.
+    query = """SELECT n.payload, k.key FROM records n
+               LEFT JOIN notification_keys k ON k.notification_id = n.id
+               WHERE n.collection = 'notifications' ORDER BY n.rowid DESC"""
+    pending = []
+    newest = set()
+    items = {item["id"]: item for item in repo.list("items")}
+    watches = {watch["id"]: watch for watch in repo.list("watches")}
+    with repo.connection() as con:
+        for row in con.execute(query):
+            note = json.loads(row["payload"])
+            item_id = note.get("item_id")
+            if item_id:
+                item = items.get(item_id)
+                if not item or item["status"] != "active" or not item.get("confirmed"):
+                    continue
+                key = row["key"] or ""
+                if key.startswith("due:"):
+                    if not key.startswith(f"due:{item_id}:{item.get('due_date')}:") or item_id in newest:
+                        continue
+                    newest.add(item_id)
+            if note.get("watch_id") and not watches.get(note["watch_id"], {}).get("enabled"):
+                continue
+            if (identifier is None or identifier == note["id"]) and not note.get("read") and not note.get("native_delivered"):
+                pending.append(note)
+            if identifier == note["id"] or len(pending) >= 50:
+                break
+    return pending
 
 
 def pending_notification(identifier):

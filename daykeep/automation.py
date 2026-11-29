@@ -139,11 +139,23 @@ def check_watch(repo, watch: dict, timeout: float | None = None) -> dict:
             exclude = terms(watch.get("exclude_terms", ""))
             matches = all(term in lowered for term in include) and not any(term in lowered for term in exclude)
             price, price_note = unique_price(text, watch.get("currency", "GBP"))
+            previous_price = watch.get("last_price")
             watch["last_price"] = price
             if watch.get("price_below") is not None:
                 matches = matches and price is not None and Decimal(str(price)) <= Decimal(str(watch["price_below"]))
             digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
             changed = watch.get("content_hash") != digest
+            # For requested phrases compare the matching lines. A footer or page
+            # clock changing should not repeat the same listing notification.
+            if include:
+                relevant = "\n".join(line for line in lowered.splitlines() if any(term in line for term in include))
+                match_hash = hashlib.sha256(relevant.encode("utf-8")).hexdigest()
+                notice_changed = watch.get("last_match_hash") not in (None, match_hash)
+                watch["last_match_hash"] = match_hash
+            else:
+                notice_changed = changed
+            if watch.get("price_below") is not None:
+                notice_changed = price is not None and previous_price is not None and price < previous_price
             previous_match = watch.get("last_match", False)
             if changed:
                 watch["last_changed"] = stamp(now)
@@ -172,7 +184,7 @@ def check_watch(repo, watch: dict, timeout: float | None = None) -> dict:
                         watch[field] = latest[field]
                 # A match on the first observation is useful. Unchanged matching text
                 # never creates another alert, even after restarting the server.
-                if matches and watch.get("enabled", True) and (changed or not previous_match):
+                if matches and watch.get("enabled", True) and (notice_changed or not previous_match):
                     condition_hash = hashlib.sha256((watch.get("include_terms", "") + "|" + watch.get("exclude_terms", "") + "|" + str(watch.get("price_below")) + "|" + watch.get("currency", "GBP")).encode()).hexdigest()[:12]
                     repo.notify("Opportunity: " + watch["title"], watch["last_excerpt"], kind="opportunity",
                                 watch_id=watch["id"], dedupe_key=f"watch:{watch['id']}:{watch.get('change_sequence', 0)}:{digest}:{condition_hash}")

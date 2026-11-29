@@ -1,12 +1,12 @@
 # Daykeep for Android
 
-Daykeep 1.0.0 is a self-contained Android app. It bundles its Python engine, SQLite database, interface and Latin-script OCR model. No Termux, separate server, paid AI API or bank connection is needed. The application ID is `uk.daykeep.app`; the personal release APK supports Android 8.0+ on arm64 phones. Source builds also support x86_64 for testing.
+Daykeep 1.1.0 is a self-contained Android app. It bundles its Python engine, SQLite database, interface and Latin-script OCR model. No Termux, separate server, paid AI API or bank connection is needed. The application ID is `uk.daykeep.app`; the personal release APK supports Android 8.0+ on arm64 phones. Source builds also support x86_64 for testing.
 
 ## Install and start
 
 1. Download the signed release APK to your phone and open it. If Android asks, allow installation from the app you used to download it.
-2. Open Daykeep. Your installation starts empty; records and original documents are kept in Daykeep's private app storage.
-3. Open Settings and enable Android notifications. Add a receipt or create your first bill, return, warranty or watch.
+2. For an existing installation, tap **Update** to keep your records. A fresh installation starts with an empty agenda.
+3. Add a receipt, bill or watch. Daykeep offers phone alerts after you save your first confirmed deadline or active watch. You can also enable them from Today or Settings.
 4. Use Settings → Save backup regularly, especially before uninstalling or changing phones.
 
 OCR input and recognized text stay on the phone. Google ML Kit may send SDK performance and utilization metrics; see [its privacy information](https://developers.google.com/ml-kit/terms).
@@ -15,6 +15,8 @@ Daykeep uses your phone's screen lock and Android app isolation; it does not ask
 
 ## Everyday use
 
+- **Today** shows overdue and upcoming dates. **Needs review** in the inbox groups unfiled documents and unconfirmed reminders. Choose **File without a reminder** to clear paperwork that has no deadline. You can move it back to review later.
+- **30-day schedule** lists each expected payment from today through the following 29 days, grouped by date. Weekly repeats count separately. Totals are shown per currency and omit amounts you have left blank. Recording a payment advances one instalment.
 - Use **Inbox** to choose PDFs, photos, text files or exported `.eml` emails. You can also share supported files or text from another Android app to Daykeep.
 - Text PDFs are read locally (up to 50 pages). Images and the first three pages of a scanned PDF use bundled on-device OCR. The bundled recognizer is for Latin-script text. Always verify suggested dates against the complete original.
 - A receipt can have both a return deadline and a separate warranty record. Confirmed dates generate reminders; unconfirmed suggestions do not.
@@ -28,7 +30,7 @@ Android WorkManager requests a background check about every 15 minutes and after
 
 Android may defer jobs in Doze, battery saver or restricted background mode. Force-stopping the app disables work until you open it again. These are flexible background checks, not exact-time alarms. Settings shows notification access and provides links to Android notification/battery settings. There is no continuously running foreground service.
 
-Reminder notifications open the notifications screen. Original documents stay inside the app and can be exported through Android's file picker.
+Tap a phone alert to open its reminder or matching listing. A linked receipt is available from the reminder. Original documents can be saved through Android’s file picker.
 
 ## Backup and restore
 

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import calendar
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 import hashlib
@@ -32,7 +31,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from .db import Repository, DEFAULT_SETTINGS, utcnow
+from .db import CompletionConflict, Repository, DEFAULT_SETTINGS, utcnow
 from .domain import (
     _boolean, _calendar_escape, _currency, _date, _fold_line, _password_hash, _password_matches, _public_document, _public_url, _text, _validate_item, _validate_settings, _validate_watch,
 )
@@ -344,9 +343,8 @@ def create_app(data_dir=None, start_worker=True):
 
     @app.get("/api/state")
     def state(_=Depends(authenticated)):
-        return {"items": repo.list("items"), "documents": repo.public_documents(),
-                "watches": repo.list("watches"), "notifications": repo.list("notifications"),
-                "settings": repo.get_settings(), "capabilities": {
+        return {**repo.agenda_state(), "documents": repo.public_documents(),
+                "watches": repo.list("watches"), "notifications": repo.list("notifications"), "capabilities": {
                     "pdf": bool(importlib.util.find_spec("pypdf") or shutil.which("pdftotext")),
                     "ocr": bool(shutil.which("tesseract")), "email": True,
                     "background": start_worker, "notifications": "in-app", "version": "0.1.0",
@@ -379,31 +377,22 @@ def create_app(data_dir=None, start_worker=True):
         return {"deleted": True}
 
     @app.post("/api/items/{identifier}/complete")
-    def complete_item(identifier: str, _=Depends(authenticated)):
-        with repo.lock:
-            item = get_record("items", identifier)
-            if not item.get("confirmed"):
-                raise HTTPException(409, "Confirm the details before completing this item.")
-            if item["status"] != "active":
-                raise HTTPException(409, "This item is not active.")
-            old_due = item.get("due_date")
-            if item["recurrence"] != "none" and old_due:
-                current = date.fromisoformat(old_due)
-                anchor = item.get("anchor_day") or current.day
-                if item["recurrence"] == "weekly":
-                    following = current + timedelta(days=7)
-                elif item["recurrence"] == "monthly":
-                    year, month = current.year + (current.month == 12), current.month % 12 + 1
-                    following = date(year, month, min(anchor, calendar.monthrange(year, month)[1]))
-                else:
-                    year, month = current.year + 1, item.get("anchor_month") or current.month
-                    following = date(year, month, min(anchor, calendar.monthrange(year, month)[1]))
-                item["due_date"] = following.isoformat()
-            else:
-                item["status"] = "completed"
-            item["updated_at"] = utcnow()
-            repo.save("history", {"id": uuid.uuid4().hex, "item_id": identifier, "event": "completed", "due_date": old_due, "amount_minor": item.get("amount_minor"), "currency": item["currency"], "created_at": utcnow()})
-            return repo.save("items", item)
+    def complete_item(identifier: str, payload: dict | None = None, _=Depends(authenticated)):
+        try:
+            return repo.complete_item(identifier, payload or {})
+        except KeyError:
+            raise HTTPException(404, "That reminder was not found.") from None
+        except CompletionConflict as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @app.post("/api/documents/{identifier}/review")
+    def review_document(identifier: str, payload: dict, _=Depends(authenticated)):
+        if set(payload) != {"reviewed"} or not isinstance(payload["reviewed"], bool):
+            raise ValueError("Choose whether this document has been reviewed.")
+        document = repo.patch("documents", identifier, payload)
+        if document is None:
+            raise HTTPException(404, "That document was not found.")
+        return _public_document(document)
 
     @app.get("/api/documents")
     def documents(_=Depends(authenticated)):

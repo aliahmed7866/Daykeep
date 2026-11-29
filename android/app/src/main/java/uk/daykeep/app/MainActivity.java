@@ -168,7 +168,9 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public void exportFile(String path){if(trustedPage)runOnUiThread(()->prepareExport(path));}
         @JavascriptInterface public void restoreBackup(){if(trustedPage)runOnUiThread(()->{Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip");try{startActivityForResult(intent,RESTORE_FILE);}catch(ActivityNotFoundException e){showError("No file picker is available.");}});}
-        @JavascriptInterface public void requestNotifications(){if(trustedPage)runOnUiThread(()->{if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},NOTIFICATIONS);else notificationStatusChanged();});}
+        @JavascriptInterface public void requestNotifications(){
+            if (trustedPage) runOnUiThread(MainActivity.this::enableAlerts);
+        }
         @JavascriptInterface public void openNotificationSettings(){if(trustedPage)runOnUiThread(()->openSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));}
         @JavascriptInterface public void openBatterySettings(){if(trustedPage)runOnUiThread(()->openSettings(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)));}
         @JavascriptInterface public void openExternal(String url){if(trustedPage)runOnUiThread(()->openExternalUrl(url));}
@@ -218,8 +220,26 @@ public final class MainActivity extends Activity {
     private static void copy(InputStream input,OutputStream output,long limit)throws Exception{byte[] buffer=new byte[32768];long total=0;int n;while((n=input.read(buffer))!=-1){total+=n;if(total>limit)throw new IllegalArgumentException("File is too large");output.write(buffer,0,n);}}
 
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);handleIntent(intent);if(pageReady){route();importSharedIntent();}}
-    private void handleIntent(Intent intent){if(intent==null)return;if("uk.daykeep.app.OPEN_NOTIFICATIONS".equals(intent.getAction()))pendingRoute="#notifications";if(Intent.ACTION_SEND.equals(intent.getAction()))sharedIntent=new Intent(intent);}
-    private void route(){if(web!=null && !pendingRoute.isEmpty()){pendingRoute="";try{event(new JSONObject().put("type","navigate").put("view","notifications"));}catch(Exception ignored){}}}
+    private void handleIntent(Intent intent) {
+        if (intent == null) return;
+        if (DaykeepWorker.OPEN_NOTIFICATIONS.equals(intent.getAction())) {
+            String id = intent.getStringExtra("daykeep_notification_id");
+            pendingRoute = id != null && id.matches("[a-f0-9]{32}") ? "#notifications/" + id : "#notifications";
+            setIntent(new Intent(this, MainActivity.class));
+        } else if (Intent.ACTION_SEND.equals(intent.getAction())) {
+            sharedIntent = new Intent(intent);
+        }
+    }
+    private void route() {
+        if (web == null || pendingRoute.isEmpty()) return;
+        try {
+            JSONObject destination = new JSONObject().put("type", "navigate").put("view", "notifications");
+            if (pendingRoute.startsWith("#notifications/"))
+                destination.put("notification_id", pendingRoute.substring("#notifications/".length()));
+            event(destination);
+        } catch (org.json.JSONException ignored) { }
+        pendingRoute = "";
+    }
     private void importSharedIntent(){
         if(sharedIntent==null)return;Intent intent=sharedIntent;sharedIntent=null;
         Uri uri=Build.VERSION.SDK_INT>=33?intent.getParcelableExtra(Intent.EXTRA_STREAM,Uri.class):intent.getParcelableExtra(Intent.EXTRA_STREAM);
@@ -234,6 +254,18 @@ public final class MainActivity extends Activity {
             if(response.getInt("status")>=400){showError(response.getJSONObject("body").optString("detail","Could not import this document."));return;}
             event(new JSONObject().put("type","imported").put("document_id",response.getJSONObject("body").getString("id")));
         }catch(Exception e){showError("Could not import this file. Use a PDF, PNG, JPG, text file or saved email smaller than 12 MB.");}});
+    }
+    private void enableAlerts() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            boolean asked = getPreferences(MODE_PRIVATE).getBoolean("asked_notifications", false);
+            if (!asked || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                getPreferences(MODE_PRIVATE).edit().putBoolean("asked_notifications", true).apply();
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATIONS);
+                return;
+            }
+        }
+        openSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
     }
     private void notificationStatusChanged(){try{event(new JSONObject().put("type","notification-settings-changed"));}catch(Exception ignored){}}
     @Override protected void onResume(){super.onResume();notificationStatusChanged();}

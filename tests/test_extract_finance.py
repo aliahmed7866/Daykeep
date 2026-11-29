@@ -1,3 +1,4 @@
+from datetime import date
 import tempfile
 import os
 import subprocess
@@ -6,8 +7,24 @@ from pathlib import Path
 from unittest.mock import patch, Mock
 
 from daykeep.extraction import extract_document, suggest_fields, _scanned_pdf_text
-from daykeep.finance import advance_due_date, import_transactions
+from daykeep.finance import advance_due_date, import_transactions, payment_schedule
 
+
+class PaymentScheduleTests(unittest.TestCase):
+    def test_counts_every_repeat_and_handles_month_end(self):
+        common = {'kind':'bill','status':'active','confirmed':True}
+        items = [
+            dict(common,id='weekly',recurrence='weekly',due_date='2020-01-06'),
+            dict(common,id='monthly',recurrence='monthly',due_date='2026-01-31',anchor_day=31),
+            dict(common,id='once',recurrence='none',due_date='2026-02-28'),
+            dict(common,id='past',recurrence='none',due_date='2024-02-01'),
+            dict(common,id='unconfirmed',confirmed=False,recurrence='none',due_date='2026-02-28'),
+        ]
+        result = payment_schedule(items, date(2026, 2, 28))
+        self.assertEqual([entry['date'] for entry in result if entry['item_id']=='weekly'],
+                         ['2026-03-02','2026-03-09','2026-03-16','2026-03-23'])
+        self.assertEqual([entry['item_id'] for entry in result[:2]], ['monthly','once'])
+        self.assertEqual(len(result), 6)
 
 class Repo:
     def __init__(self):

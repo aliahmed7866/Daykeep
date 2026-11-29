@@ -41,6 +41,33 @@ class MobileTests(unittest.TestCase):
         self.assertEqual(result['status'], 201, result)
         return result['body']
 
+    def test_retry_cannot_pay_two_occurrences(self):
+        identifier = self.item(recurrence='monthly')['id']
+        url = '/api/items/' + identifier + '/complete'
+        request = {'expected_due_date': '2027-01-31'}
+        self.assertEqual(self.call('POST', url, request)['status'], 200)
+        self.assertEqual(self.call('POST', url, request)['status'], 409)
+        self.assertEqual(len(self.repo.list('history')), 1)
+        self.assertEqual(self.repo.get('items', identifier)['due_date'], '2027-02-28')
+
+    def test_file_receipt_without_reminder_and_return_to_review(self):
+        document = self.upload()
+        url = '/api/documents/' + document['id'] + '/review'
+        for value in [True, False]:
+            self.assertEqual(self.call('POST', url, {'reviewed': value})['body']['reviewed'], value)
+            self.assertEqual(self.call('GET', '/api/state')['body']['documents'][0]['reviewed'], value)
+        self.assertEqual(self.repo.list('items'), [])
+
+    def test_only_latest_current_deadline_is_pending(self):
+        item = self.item()
+        def note(stage):
+            return self.repo.notify('Phone', 'Due', item_id=item['id'], dedupe_key=f"due:{item['id']}:2027-01-31:{stage}")
+        old, latest = note(7), note(3)
+        self.assertIsNone(json.loads(mobile.pending_notification(old['id'])))
+        self.assertEqual(json.loads(mobile.pending_notification(latest['id']))['id'], latest['id'])
+        self.call('PATCH', '/api/items/' + item['id'], {'due_date': '2027-02-28'})
+        self.assertIsNone(json.loads(mobile.pending_notification(latest['id'])))
+
     def test_mobile_imports_without_web_dependencies(self):
         code = '''
 import sys
@@ -65,7 +92,7 @@ print('portable')
         state = self.call('GET', '/api/state')['body']
         self.assertTrue(state['capabilities']['native'])
         self.assertTrue(state['capabilities']['background'])
-        self.assertEqual(state['capabilities']['version'], '1.0.0')
+        self.assertEqual(state['capabilities']['version'], '1.1.0')
         self.assertFalse(self.repo.has_password())
 
     def test_crud_recurring_deadline_and_history(self):

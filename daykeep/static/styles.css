@@ -40,3 +40,29 @@
 .native-app .record-date{line-height:1.55}
 .native-body-copy{font-size:1rem;line-height:1.8;color:#617b85;margin:13px 0 18px}
 @media(max-width:480px){.native-app .page-heading{flex-wrap:wrap}.native-app .page-heading>.button-row{margin-top:2px}.native-app .page-heading>.button-row .btn{min-height:44px}.native-app .watch-card .button-row{gap:8px}.native-app .header-tools .icon-btn{width:44px;height:44px}.native-app .record-end{max-width:98px}.native-app .dialog-header{padding:16px 18px}.native-app .dialog-body{padding:19px 18px}.native-app .settings-grid .form-actions .btn{flex:1}.native-app .panel-head .text-btn{margin-left:-5px}.native-app .mobile-brand{font-size:1.25rem}}
+
+/* A compact agenda with the same reading order on the phone and desktop. */
+.shortcut-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:14px}
+.shortcut-grid button{background:#f2f7f5;border:1px solid #dbe9e3;border-radius:12px;color:#164e45;display:flex;align-items:center;gap:9px;padding:10px 12px;min-height:52px;text-align:left;font:inherit;font-weight:600}
+.shortcut-grid button:hover,.shortcut-grid button:focus-visible{background:#e2f1eb}
+.shortcut-grid .svg-icon,.action-strip .svg-icon,.review-callout .svg-icon{flex:none;width:21px;height:21px}
+.review-callout{padding:20px;border-radius:var(--radius);background:#e3f2ec;border:1px solid #c3ddd0}
+.review-callout>div,.action-strip>div{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.review-callout h2{font-size:1.15rem;margin:0}.review-callout p{margin:7px 0 14px}
+.forecast-total{font-size:1.65rem;font-weight:700;font-variant-numeric:tabular-nums;padding:12px 20px 18px;color:var(--ink)}
+.action-strip{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:16px;margin-bottom:18px;background:#fff8e6;border:1px solid #e7d9b5;border-radius:var(--radius);color:#534823}
+.action-strip p{flex-basis:100%;margin:0}
+.schedule-row{display:flex;align-items:center;justify-content:space-between;gap:14px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.schedule-row span{white-space:nowrap}
+.native-app :is(.icon-btn,.btn,.filter-tab,.text-btn,.record-title,.choice-button,.setup-step,.watch-url,.disclosure summary){min-height:48px;min-width:48px}
+.native-app .record-end .icon-btn,.native-app .notification-row .icon-btn,.native-app .dialog-header .icon-btn,.native-app .page-heading>.button-row .btn{min-height:48px;min-width:48px}
+.record-title,.doc-snippet,.notification-row h3,.watch-title,.dialog-header h2{overflow-wrap:anywhere}
+.native-app .checkbox-label{min-height:48px;align-items:center}
+.native-app .checkbox-label input[type=checkbox]{min-height:20px}
+@media(max-width:620px){
+  .dashboard-grid{display:flex;flex-direction:column;gap:14px}.dashboard-grid>.panel,.dashboard-grid>.stack{width:100%}
+  .dashboard-grid:has(.review-callout) .stack{display:contents}
+  .dashboard-grid:has(.review-callout) .stack>*{width:100%}.dashboard-grid .review-callout{order:-1}
+  .toolbar .filter-tabs{max-width:100%;align-items:center}
+  .native-app .header-tools .icon-btn{height:48px;width:48px}
+}
