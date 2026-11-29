@@ -1,6 +1,6 @@
 # Daykeep for Android
 
-Daykeep 1.2.0 is a self-contained Android app. It bundles its Python engine, SQLite database, interface and Latin-script OCR model. No Termux, separate server, paid AI API or bank connection is needed. The application ID is `uk.daykeep.app`; the personal release APK supports Android 8.0+ on arm64 phones. Source builds also support x86_64 for testing.
+Daykeep 1.3.0 is a self-contained Android app. It bundles its Python engine, SQLite database, interface and Latin-script OCR model. No Termux, separate server, paid AI API or bank connection is needed. The application ID is `uk.daykeep.app`; the personal release APK supports Android 8.0+ on arm64 phones. Source builds also support x86_64 for testing.
 
 ## Install and start
 
@@ -16,7 +16,8 @@ Daykeep uses your phone's screen lock and Android app isolation; it does not ask
 ## Everyday use
 
 - From **Today**, tap **Add reminder**, type a title, choose **Today**, **Tomorrow**, **In a week**, or a calendar date, and save. **More details** carries your entries into the full editor.
-- **Scan receipt** opens your phone’s camera. **Choose file** imports a selected document directly for review. **Open original** opens the selected file in an installed viewer.
+- **Scan receipt** opens your phone’s camera. **Choose files** accepts one or several documents from the Android picker. You can also share several receipts from another app. Import results show which files were added, were already saved, or need attention. Tap **Review**, then **File & review next** to work through them. If a receipt needs a deadline, choose **Create a reminder** and **Save & review next**. **Open original** opens the selected file in an installed viewer.
+- Tap **Snooze 1 hour** on a deadline notification, or open the reminder and choose **In 1 hour** or **Tomorrow at 09:00**. Tomorrow uses your Daykeep time zone. Your due date and payment schedule stay the same. Android may delay background alerts during power saving.
 - Tap the magnifying glass on any main screen to search names, companies, recognised receipt text and watch details. A reminder opens with its due date, linked receipt and completion action.
 - Share a single public web link to Daykeep to start a watch with its URL filled in. Review the rules and tap **Save watch**, or choose **Save as text instead**.
 - On launchers that support app shortcuts, press and hold Daykeep’s icon to add a reminder, scan a receipt or search.

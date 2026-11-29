@@ -26,7 +26,7 @@ from .db import CompletionConflict, Repository, utcnow
 from .domain import (_text, _validate_item, _validate_watch, _validate_settings,
                      _public_document, _calendar_escape, _fold_line)
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 MAX_UPLOAD = 12 * 1024 * 1024
 MAX_JSON = 17 * 1024 * 1024
 _lock = threading.RLock()
@@ -133,7 +133,10 @@ def import_local_document(filename, source):
         with open(str(source), "rb") as stream:
             content = stream.read(MAX_UPLOAD + 1)
         with _lock:
-            return _result(_public_document(_ingest_document(_repository(), str(filename), content)), 201)
+            repo = _repository()
+            with repo.lock:
+                document, created = _ingest_document_unlocked(repo, str(filename), content)
+            return _result(_public_document(document), 201 if created else 200)
     except (OSError, ValueError) as exc:
         detail = str(exc) if isinstance(exc, ValueError) else "Daykeep could not read the selected file."
         return _result({"detail": detail}, 400)
@@ -141,7 +144,8 @@ def import_local_document(filename, source):
 
 def _ingest_document(repo, filename, content, extract=True):
     with repo.lock:
-        return _ingest_document_unlocked(repo, filename, content, extract)
+        document, _ = _ingest_document_unlocked(repo, filename, content, extract)
+        return document
 
 
 def _ingest_document_unlocked(repo, filename, content, extract=True):
@@ -166,8 +170,8 @@ def _ingest_document_unlocked(repo, filename, content, extract=True):
     for document in repo.list("documents"):
         if hmac.compare_digest(document.get("sha256", ""), digest):
             if extract and document.get("deferred_extraction"):
-                return _extract_saved(repo, document)
-            return document
+                document = _extract_saved(repo, document)
+            return document, False
     identifier = uuid.uuid4().hex
     path = repo.uploads_dir / (identifier + extension)
     path.write_bytes(content)
@@ -182,7 +186,7 @@ def _ingest_document_unlocked(repo, filename, content, extract=True):
                           "suggestions": {"title": Path(filename).stem, "merchant": "", "kind": "document", "amount_minor": None, "currency": "GBP", "due_date": None}}
         document = {"id": identifier, "filename": filename, "storage_path": path.name,
                     "sha256": digest, "created_at": utcnow(), **extraction}
-        return repo.save("documents", document)
+        return repo.save("documents", document), True
     except Exception:
         path.unlink(missing_ok=True)
         raise
@@ -241,9 +245,10 @@ def _dispatch(method, path, payload):
             return repo.save("items", item), 201
     if len(parts) >= 3 and parts[:2] == ["api", "items"]:
         identifier = parts[2]
-        if len(parts) == 4 and parts[3] == "complete" and method == "POST":
+        if len(parts) == 4 and parts[3] in {"snooze", "complete"} and method == "POST":
             try:
-                return repo.complete_item(identifier, payload), 200
+                action = repo.snooze_item if parts[3] == "snooze" else repo.complete_item
+                return action(identifier, payload), 200
             except KeyError:
                 raise ApiError(404, "That reminder was not found.") from None
             except CompletionConflict as exc:
@@ -422,7 +427,7 @@ def release_export(path):
         return _json({"released": False})
 
 
-def _pending(repo, identifier=None):
+def _pending(repo, identifier=None, include_delivered=False):
     # notification_keys also identifies the original due date for 1.0 backups.
     # Only the newest stage for a given deadline is appropriate for delivery.
     query = """SELECT n.payload, k.key FROM records n
@@ -445,13 +450,26 @@ def _pending(repo, identifier=None):
                     if not key.startswith(f"due:{item_id}:{item.get('due_date')}:") or item_id in newest:
                         continue
                     newest.add(item_id)
+                    note["due_date"] = item["due_date"]
             if note.get("watch_id") and not watches.get(note["watch_id"], {}).get("enabled"):
                 continue
-            if (identifier is None or identifier == note["id"]) and not note.get("read") and not note.get("native_delivered"):
+            if (identifier is None or identifier == note["id"]) and not note.get("read") and (include_delivered or not note.get("native_delivered")):
                 pending.append(note)
             if identifier == note["id"] or len(pending) >= 50:
                 break
     return pending
+
+
+def snooze_notification(identifier):
+    with _lock:
+        repo = _repository()
+        with repo.lock:
+            notices = _pending(repo, str(identifier), include_delivered=True)
+            if not notices or not notices[0].get("due_date"):
+                return _json(None)
+            note = notices[0]
+            item = repo.snooze_item(note["item_id"], {"preset": "hour", "expected_due_date": note["due_date"]})
+            return _json({"id": item["id"], "snoozed_until": item["snoozed_until"]})
 
 
 def pending_notification(identifier):

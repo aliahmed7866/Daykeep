@@ -122,6 +122,8 @@ public class AndroidIntegrationTest {
                     .setAction(DaykeepWorker.OPEN_NOTIFICATIONS).putExtra("daykeep_notification_id",noteId);
             try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(open)) {
                 awaitUi(scenario,"document.querySelector('dialog[open] #dialog-title')?.textContent === 'Notification routing check'");
+                evaluate(scenario,"document.querySelector('dialog [data-action=snooze][data-preset=tomorrow]').click()");
+                awaitUi(scenario,"document.querySelector('dialog[open]')?.innerText.includes('Snoozed until')===true");
             }
         } finally { bridge.call("dispatch","DELETE","/api/items/" + id,"{}"); }
     }
@@ -213,4 +215,102 @@ public class AndroidIntegrationTest {
             assertNull(failure.get());assertTrue("Original viewer received the JPEG with a read grant",viewed.get());
         }finally{instrument.removeMonitor(camera);}
     }
+    private static android.net.Uri fixture(Context context, String name, String content) throws Exception {
+        File dir = new File(context.getCacheDir(),"receipt-camera");
+        assertTrue(dir.isDirectory() || dir.mkdirs());
+        File file = new File(dir,name);
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        return androidx.core.content.FileProvider.getUriForFile(context,context.getPackageName()+".files",file);
+    }
+
+    @Test public void sharedReceiptsShowDuplicatesFailuresAndReviewInOrder() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String unique = java.util.UUID.randomUUID().toString();
+        java.util.ArrayList<android.net.Uri> files = new java.util.ArrayList<>();
+        files.add(fixture(context,"First-batch.txt","First receipt " + unique));
+        files.add(fixture(context,"Duplicate-batch.txt","First receipt " + unique));
+        files.add(fixture(context,"Broken-batch.pdf","Not a PDF"));
+        files.add(fixture(context,"Last-batch.txt","Second receipt " + unique));
+        android.content.Intent share = new android.content.Intent(context,MainActivity.class)
+                .setAction(android.content.Intent.ACTION_SEND_MULTIPLE).setType("*/*")
+                .putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM,files);
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(share)) {
+            awaitUi(scenario,"document.querySelector('dialog[open]')?.innerText.includes('2 added · 1 already saved · 1 failed')===true");
+            evaluate(scenario,"document.querySelector('dialog [data-action=start-review]').click()");
+            awaitUi(scenario,"document.querySelector('#dialog-title')?.textContent==='First-batch.txt'");
+            evaluate(scenario,"document.querySelector('dialog [data-action=file-next]').click()");
+            awaitUi(scenario,"document.querySelector('#dialog-title')?.textContent==='Last-batch.txt'");
+            evaluate(scenario,"document.querySelector('dialog [data-action=file-document]').click()");
+            awaitUi(scenario,"!document.querySelector('dialog[open]')");
+        }
+    }
+
+    @Test public void multiPickerReadsClipData() throws Exception {
+        android.app.Instrumentation instrument=InstrumentationRegistry.getInstrumentation();
+        Context context=instrument.getTargetContext();
+        String unique=java.util.UUID.randomUUID().toString();
+        android.net.Uri a=fixture(context,"Picker-one.txt","Picker first " + unique);
+        android.net.Uri b=fixture(context,"Picker-two.txt","Picker second " + unique);
+        android.app.Instrumentation.ActivityMonitor picker=new android.app.Instrumentation.ActivityMonitor(){
+            @Override public android.app.Instrumentation.ActivityResult onStartActivity(android.content.Intent intent){
+                if(!android.content.Intent.ACTION_OPEN_DOCUMENT.equals(intent.getAction()))return null;
+                assertTrue(intent.getBooleanExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE,false));
+                android.content.ClipData files=android.content.ClipData.newRawUri("Files",a);
+                files.addItem(new android.content.ClipData.Item(b));
+                android.content.Intent result=new android.content.Intent();
+                result.setClipData(files);
+                return new android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_OK,result);
+            }
+        };
+        instrument.addMonitor(picker);
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+            awaitUi(scenario,"!!document.querySelector('[data-action=upload]')");
+            evaluate(scenario,"document.querySelector('[data-action=upload]').click()");
+            awaitUi(scenario,"document.querySelector('dialog[open]')?.innerText.includes('2 added')===true");
+        }finally{instrument.removeMonitor(picker);}
+    }
+
+    @Test public void postedNotificationSnoozesWithoutOpeningActivity() throws Exception {
+        android.app.Instrumentation instrument=InstrumentationRegistry.getInstrumentation();
+        Context context=instrument.getTargetContext();
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            instrument.getUiAutomation().grantRuntimePermission(context.getPackageName(),android.Manifest.permission.POST_NOTIFICATIONS);
+        RuntimeBridge bridge=RuntimeBridge.get(context);
+        bridge.initialize();
+        String due="2001-01-01";
+        JSONObject record=new JSONObject().put("title","Direct notification action").put("due_date",due);
+        String id=new JSONObject(bridge.call("dispatch","POST","/api/items",record.toString()).toString()).getJSONObject("body").getString("id");
+        try {
+            androidx.work.WorkManager.getInstance(context).enqueue(new androidx.work.OneTimeWorkRequest.Builder(DaykeepWorker.class).build());
+            android.app.NotificationManager manager=context.getSystemService(android.app.NotificationManager.class);
+            android.app.Notification.Action action=null;
+            long limit=android.os.SystemClock.elapsedRealtime()+60000;
+            while(action==null && android.os.SystemClock.elapsedRealtime()<limit){
+                for(android.service.notification.StatusBarNotification entry:manager.getActiveNotifications()){
+                    android.app.Notification note=entry.getNotification();
+                    if(id.equals(note.extras.getString("daykeep_item")) && note.actions!=null)action=note.actions[0];
+                }
+                if(action==null)Thread.sleep(150);
+            }
+            assertNotNull("Posted reminder has a snooze action",action);
+            assertEquals("Snooze 1 hour",action.title.toString());
+            action.actionIntent.send();
+            limit=android.os.SystemClock.elapsedRealtime()+60000;
+            while(android.os.SystemClock.elapsedRealtime()<limit){
+                JSONObject result=new JSONObject(bridge.call("dispatch","GET","/api/items","{}").toString());
+                org.json.JSONArray items=result.getJSONObject("body").getJSONArray("items");
+                for(int i=0;i<items.length();i++){
+                    JSONObject item=items.getJSONObject(i);
+                    if(id.equals(item.getString("id")) && item.has("snoozed_until")){
+                        assertEquals(due,item.getString("due_date"));return;
+                    }
+                }
+                Thread.sleep(150);
+            }
+            fail("The notification action did not persist its follow-up");
+        } finally {bridge.call("dispatch","DELETE","/api/items/"+id,"{}");}
+    }
+
 }

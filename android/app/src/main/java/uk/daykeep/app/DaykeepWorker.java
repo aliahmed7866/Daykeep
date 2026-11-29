@@ -33,6 +33,17 @@ public final class DaykeepWorker extends Worker {
         Context context = getApplicationContext();
         try {
             RuntimeBridge bridge = RuntimeBridge.get(context);
+            String snoozeId = getInputData().getString("snooze_id");
+            if (snoozeId != null) {
+                bridge.initialize();
+                String result = bridge.call("snooze_notification",snoozeId).toString();
+                if (!"null".equals(result)) {
+                    JSONObject item = new JSONObject(result);
+                    DaykeepApp.scheduleFollowup(context,item.getString("id"),item.getString("snoozed_until"));
+                }
+                context.getSystemService(NotificationManager.class).cancel("daykeep:" + snoozeId,0);
+                return Result.success();
+            }
             bridge.initialize();
             String payload = bridge.call("background_tick").toJava(String.class);
             JSONArray pending = new JSONArray(payload);
@@ -72,6 +83,16 @@ public final class DaykeepWorker extends Worker {
                         .setAutoCancel(true)
                         .setOnlyAlertOnce(true)
                         .setContentIntent(contentIntent);
+                if (note.has("due_date") && note.has("item_id")) {
+                    android.os.Bundle extras = new android.os.Bundle();
+                    extras.putString("daykeep_item", note.getString("item_id"));
+                    notification.addExtras(extras);
+                    Intent snooze = new Intent(context,SnoozeReceiver.class)
+                            .setData(Uri.parse("daykeep://snooze/" + Uri.encode(id)));
+                    PendingIntent action = PendingIntent.getBroadcast(context,0,snooze,
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                    notification.addAction(R.drawable.ic_notification,"Snooze 1 hour",action);
+                }
                 // Stable string tag prevents duplicates after process death
                 // between notify and acknowledgement, without hash collisions.
                 manager.notify("daykeep:" + id, 0, notification.build());

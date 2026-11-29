@@ -115,6 +115,8 @@ def _validate_item(payload, repo, old=None):
     document_id = value["document_id"]
     if document_id is not None and (not isinstance(document_id, str) or not repo.get("documents", document_id)):
         raise ValueError("The linked document does not exist.")
+    if old and (value["due_date"] != old.get("due_date") or value["status"] != "active" or not value["confirmed"]):
+        value.pop("snoozed_until", None)
     if old is None or ("due_date" in payload and payload["due_date"] != old.get("due_date")):
         value["anchor_day"] = date.fromisoformat(value["due_date"]).day if value["due_date"] else None
         value["anchor_month"] = date.fromisoformat(value["due_date"]).month if value["due_date"] else None

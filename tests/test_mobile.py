@@ -1,6 +1,6 @@
 """Exercise the exact in-process bridge used by the standalone Android app."""
 import base64
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import io
 import json
 import os
@@ -50,6 +50,78 @@ class MobileTests(unittest.TestCase):
         self.assertEqual(len(self.repo.list('history')), 1)
         self.assertEqual(self.repo.get('items', identifier)['due_date'], '2027-02-28')
 
+    def test_snooze_overdue_survives_restart_and_only_alerts_once(self):
+        from daykeep.automation import due_reminders
+        due = '2026-03-25'
+        item = self.item(due_date=due, recurrence='monthly')
+        now = datetime(2026, 3, 28, 22, 30, tzinfo=timezone.utc)
+        due_reminders(self.repo, now)
+        original = self.repo.list('notifications')[0]
+        snoozed = self.repo.snooze_item(item['id'], {'preset':'tomorrow', 'expected_due_date':due}, now)
+        self.assertEqual(snoozed['snoozed_until'], '2026-03-29T08:00:00+00:00')
+        self.assertEqual(snoozed['due_date'], due)
+        self.assertIsNone(json.loads(mobile.pending_notification(original['id'])))
+        after = Repository(self.directory)
+        until = datetime.fromisoformat(snoozed['snoozed_until'])
+        due_reminders(after, until-timedelta(seconds=1))
+        self.assertEqual(len(after.list('notifications')), 1)
+        due_reminders(after, until)
+        due_reminders(after, until+timedelta(days=1))
+        self.assertEqual(len(after.list('notifications')), 2)
+        followup = after.list('notifications')[0]
+        self.assertEqual(json.loads(mobile.pending_notification(followup['id']))['due_date'], due)
+        self.assertFalse(after.list('history'))
+        result = after.complete_item(item['id'], {'expected_due_date':due})
+        self.assertNotIn('snoozed_until', result)
+        self.assertEqual(result['due_date'], '2026-04-25')
+        self.assertIsNone(json.loads(mobile.pending_notification(followup['id'])))
+
+    def test_snooze_api_rejects_stale_occurrence_and_reschedule_cancels_followup(self):
+        from daykeep.automation import due_reminders
+        item = self.item(due_date='2099-12-31')
+        url = '/api/items/' + item['id']
+        request = {'expected_due_date':item['due_date'], 'preset':'hour'}
+        self.assertEqual(self.call('POST', url+'/snooze', {**request,'expected_due_date':'2025-01-01'})['status'],409)
+        self.assertEqual(self.call('POST', url+'/snooze', {**request,'preset':'bad'})['status'],422)
+        snoozed = self.call('POST', url+'/snooze',request)['body']
+        target = datetime.fromisoformat(snoozed['snoozed_until'])
+        self.assertTrue(3500 < (target-datetime.now(timezone.utc)).total_seconds() <= 3600)
+        self.assertEqual(self.call('PATCH',url,{'title':'New title'})['body']['snoozed_until'],snoozed['snoozed_until'])
+        due_reminders(self.repo, target)
+        self.assertEqual(len(self.repo.list('notifications')),1)
+        self.assertNotIn('snoozed_until',self.call('PATCH',url,{'due_date':'2099-12-30'})['body'])
+        due_reminders(self.repo,target+timedelta(hours=1))
+        self.assertEqual(len(self.repo.list('notifications')),1)
+        self.assertEqual(mobile._pending(self.repo),[])
+        self.call('PATCH',url,{'confirmed':False})
+        self.assertEqual(self.call('POST',url+'/snooze',{**request,'expected_due_date':'2099-12-30'})['status'],409)
+
+    def test_notification_button_handles_delivered_repeated_and_outdated_actions(self):
+        due = '2026-03-29'
+        item = self.item(due_date=due)
+        prefix = f"due:{item['id']}:{due}:"
+        first = self.repo.notify('Bill','Due',item_id=item['id'],dedupe_key=prefix+'1')
+        latest = self.repo.notify('Bill','Due now',item_id=item['id'],dedupe_key=prefix+'0')
+        json.loads(mobile.ack_notification(latest['id']))
+        self.assertIsNone(json.loads(mobile.snooze_notification(first['id'])))
+        result = json.loads(mobile.snooze_notification(latest['id']))
+        self.assertEqual(result['id'],item['id'])
+        self.assertEqual(self.repo.get('items',item['id'])['due_date'],due)
+        self.assertIsNone(json.loads(mobile.snooze_notification(latest['id'])))
+        another = self.repo.notify('Bill','Later',item_id=item['id'],dedupe_key=prefix+'overdue')
+        self.repo.complete_item(item['id'],{'expected_due_date':due})
+        self.assertIsNone(json.loads(mobile.snooze_notification(another['id'])))
+
+    def test_backup_restores_snooze_and_original_deadline(self):
+        item = self.item()
+        record = self.call('POST','/api/items/'+item['id']+'/snooze',{'preset':'tomorrow','expected_due_date':item['due_date']})['body']
+        backup = json.loads(mobile.export_file('/api/backup'))
+        external = Path(self.temporary.name)/'snooze.zip'
+        external.write_bytes(Path(backup['path']).read_bytes())
+        self.call('DELETE','/api/items/'+item['id'])
+        self.assertEqual(json.loads(mobile.restore_backup_file(str(external)))['status'],200)
+        self.assertEqual(Repository(self.directory).get('items',item['id']),record)
+
     def test_file_receipt_without_reminder_and_return_to_review(self):
         document = self.upload()
         url = '/api/documents/' + document['id'] + '/review'
@@ -74,6 +146,7 @@ class MobileTests(unittest.TestCase):
         first = json.loads(mobile.import_local_document('Receipt.txt', source))
         self.assertEqual(first['status'], 201)
         repeated = json.loads(mobile.import_local_document('Receipt.txt', source))
+        self.assertEqual(repeated['status'], 200)
         self.assertEqual(first['body']['id'], repeated['body']['id'])
         self.assertEqual(len(self.repo.public_documents()), 1)
         result = json.loads(mobile.export_file('/api/documents/' + first['body']['id'] + '/download'))
@@ -106,7 +179,7 @@ print('portable')
         state = self.call('GET', '/api/state')['body']
         self.assertTrue(state['capabilities']['native'])
         self.assertTrue(state['capabilities']['background'])
-        self.assertEqual(state['capabilities']['version'], '1.2.0')
+        self.assertEqual(state['capabilities']['version'], '1.3.0')
         self.assertFalse(self.repo.has_password())
 
     def test_crud_recurring_deadline_and_history(self):

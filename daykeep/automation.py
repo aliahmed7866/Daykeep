@@ -208,7 +208,11 @@ def check_watch(repo, watch: dict, timeout: float | None = None) -> dict:
 
 
 def due_reminders(repo, now: datetime | None = None) -> None:
-    now = now or utcnow()
+    with getattr(repo, "lock", nullcontext()):
+        _create_due_reminders(repo, now or utcnow())
+
+
+def _create_due_reminders(repo, now: datetime) -> None:
     settings = repo.get_settings()
     try:
         local = now.astimezone(ZoneInfo(settings.get("timezone", "Europe/London"))).date()
@@ -226,9 +230,14 @@ def due_reminders(repo, now: datetime | None = None) -> None:
         # Catch up after offline time: pick the nearest reached reminder stage;
         # one overdue stage per due date prevents noisy daily overdue alerts.
         reached = [n for n in offsets if days <= n]
-        if not reached:
+        snoozed = parse_stamp(item.get("snoozed_until"))
+        if snoozed and now < snoozed:
             continue
-        stage = min(reached) if days >= 0 else "overdue"
+        if not reached and not snoozed:
+            continue
+        stage = ("overdue" if days < 0 else min(reached)) if reached else "followup"
+        if snoozed:
+            stage = f"{stage}:after:{snoozed.isoformat()}"
         if days < 0:
             label = f"Overdue by {-days} day{'s' if days != -1 else ''}"
         elif days == 0:

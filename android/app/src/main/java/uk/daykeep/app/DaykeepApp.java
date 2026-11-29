@@ -60,6 +60,21 @@ public final class DaykeepApp extends Application {
                 PERIODIC_WORK, ExistingPeriodicWorkPolicy.KEEP, request);
     }
 
+    public static void scheduleFollowup(Context context, String itemId, String until) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager != null) {
+            for (android.service.notification.StatusBarNotification notice : manager.getActiveNotifications()) {
+                if (itemId.equals(notice.getNotification().extras.getString("daykeep_item")))
+                    manager.cancel(notice.getTag(),notice.getId());
+            }
+        }
+        long delay = Math.max(0, java.time.Instant.parse(until).toEpochMilli() - System.currentTimeMillis());
+        OneTimeWorkRequest work = new OneTimeWorkRequest.Builder(DaykeepWorker.class)
+                .setInitialDelay(delay, TimeUnit.MILLISECONDS).build();
+        WorkManager.getInstance(context.getApplicationContext()).enqueueUniqueWork(
+                "daykeep-followup-" + itemId, ExistingWorkPolicy.REPLACE, work);
+    }
+
     /** Called after opening the app or granting notification permission. */
     public static void checkSoon(Context context) {
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(DaykeepWorker.class)

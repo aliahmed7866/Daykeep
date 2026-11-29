@@ -28,6 +28,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -36,7 +37,10 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -173,7 +177,19 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void request(String id,String method,String path,String body){
             if(!trustedPage || id==null || id.length()>100 || path==null || !path.startsWith("/api/") || path.length()>1024 || body==null || body.length()>17*1024*1024) return;
             if(!java.util.Arrays.asList("GET","POST","PATCH","DELETE").contains(method)){callback(id,errorResult("Unsupported action"));return;}
-            executor.execute(()->{try{callback(id,RuntimeBridge.get(MainActivity.this).call("dispatch",method,path,body).toString());}catch(Exception error){callback(id,errorResult("Could not finish this action. Your existing records are safe; please try again."));}});
+            executor.execute(() -> {
+                try {
+                    String result = RuntimeBridge.get(MainActivity.this).call("dispatch",method,path,body).toString();
+                    callback(id,result);
+                    if ("POST".equals(method) && path.endsWith("/snooze")) {
+                        JSONObject response = new JSONObject(result);
+                        if (response.getInt("status") == 200) {
+                            JSONObject item = response.getJSONObject("body");
+                            DaykeepApp.scheduleFollowup(MainActivity.this,item.getString("id"),item.getString("snoozed_until"));
+                        }
+                    }
+                } catch (Exception error) { callback(id,errorResult("Could not finish this action. Open the record to check its current details.")); }
+            });
         }
         @JavascriptInterface public void exportFile(String path){if(trustedPage)runOnUiThread(()->prepareExport(path));}
         @JavascriptInterface public void restoreBackup(){if(trustedPage)runOnUiThread(()->{Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip");try{startActivityForResult(intent,RESTORE_FILE);}catch(ActivityNotFoundException e){showError("No file picker is available.");}});}
@@ -222,7 +238,7 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request,result,data);
         Uri uri=data==null?null:data.getData();
         if (request == IMPORT_FILE) {
-            if (result == RESULT_OK && uri != null) importContent(uri);
+            if (result == RESULT_OK && data != null) importDocuments(selectedUris(data));
             return;
         }
         if (request == CAPTURE_PHOTO) {
@@ -264,7 +280,7 @@ public final class MainActivity extends Activity {
             String entry = action.endsWith(".SEARCH") ? "search" : action.endsWith(".SCAN") ? "scan" : "quick";
             try { deliverEntry(new JSONObject().put("type","shortcut").put("action",entry)); }
             catch (org.json.JSONException ignored) { }
-        } else if (Intent.ACTION_SEND.equals(intent.getAction())) {
+        } else if (Intent.ACTION_SEND.equals(intent.getAction()) || Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())) {
             sharedIntent = new Intent(intent);
         }
     }
@@ -290,7 +306,7 @@ public final class MainActivity extends Activity {
     }
     private void chooseDocument() {
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,new String[]{
+                .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true).putExtra(Intent.EXTRA_MIME_TYPES,new String[]{
                     "application/pdf","image/png","image/jpeg","text/plain","message/rfc822"});
         try { startActivityForResult(pick, IMPORT_FILE); }
         catch (ActivityNotFoundException e) { showError("No file picker is available on this phone."); }
@@ -341,9 +357,9 @@ public final class MainActivity extends Activity {
         if (sharedIntent == null) return;
         Intent intent = sharedIntent;
         sharedIntent = null;
-        Uri uri = Build.VERSION.SDK_INT >= 33 ? intent.getParcelableExtra(Intent.EXTRA_STREAM,Uri.class)
-                : intent.getParcelableExtra(Intent.EXTRA_STREAM);
-        if (uri != null) { importContent(uri); return; }
+        List<Uri> uris = selectedUris(intent);
+        if (!uris.isEmpty()) { importDocuments(uris); return; }
+        if (Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())) { showError("The sending app did not provide any files."); return; }
         CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
         if (text == null) return;
         String value = text.toString();
@@ -368,44 +384,95 @@ public final class MainActivity extends Activity {
     private void importNote(String value) {
         if (value == null || value.length() > MAX_UPLOAD) { showError("This note is too large."); return; }
         executor.execute(() -> {
-            try { importStream(new ByteArrayInputStream(value.getBytes(StandardCharsets.UTF_8)), "Shared-note.txt"); }
+            try {
+                deliverEntry(new JSONObject().put("type","import-started"));
+                showSingleImport(readStream(new ByteArrayInputStream(value.getBytes(StandardCharsets.UTF_8)), "Shared-note.txt"));
+            }
             catch (Exception error) { showError("The shared note could not be imported."); }
         });
     }
-    private void importContent(Uri uri) {
-        if (!"content".equals(uri.getScheme())) { showError("Choose the file from your phone’s file picker."); return; }
+    private List<Uri> selectedUris(Intent intent) {
+        LinkedHashSet<Uri> uris = new LinkedHashSet<>();
+        if (Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())) {
+            ArrayList<Uri> streams = Build.VERSION.SDK_INT >= 33
+                    ? intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class)
+                    : intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (streams != null) for (Object stream : streams) if (stream instanceof Uri) uris.add((Uri) stream);
+        } else if (Intent.ACTION_SEND.equals(intent.getAction())) {
+            Object stream = Build.VERSION.SDK_INT >= 33 ? intent.getParcelableExtra(Intent.EXTRA_STREAM,Uri.class)
+                    : intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (stream instanceof Uri) uris.add((Uri) stream);
+        }
+        if (intent.getClipData() != null) {
+            for (int i=0; i<intent.getClipData().getItemCount(); i++) {
+                Uri uri = intent.getClipData().getItemAt(i).getUri();
+                if (uri != null) uris.add(uri);
+            }
+        }
+        if (uris.isEmpty() && intent.getData() != null) uris.add(intent.getData());
+        return new ArrayList<>(uris);
+    }
+
+    private void importDocuments(List<Uri> uris) {
+        if (uris.isEmpty()) return;
         executor.execute(() -> {
+            JSONArray results = new JSONArray();
             try {
-                String name = null;
-                try (Cursor cursor = getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) {
-                    if (cursor != null && cursor.moveToFirst()) name = cursor.getString(0);
+                for (int i=0; i<uris.size(); i++) {
+                    Uri uri = uris.get(i);
+                    String name = "File " + (i+1);
+                    JSONObject entry = new JSONObject();
+                    deliverEntry(new JSONObject().put("type","import-started").put("index",i+1).put("total",uris.size()));
+                    try {
+                        if (!"content".equals(uri.getScheme())) throw new java.io.IOException();
+                        try (Cursor cursor = getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) {
+                            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) name = cursor.getString(0);
+                        }
+                        if (!name.contains(".")) {
+                            String ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(getContentResolver().getType(uri));
+                            if (ext != null) name += "." + ext;
+                        }
+                        try (InputStream input = getContentResolver().openInputStream(uri)) {
+                            if (input == null) throw new java.io.IOException();
+                            entry = readStream(input,name);
+                        }
+                    } catch (Exception error) {
+                        entry.put("error","Could not read this file. Choose a PDF, PNG, JPG, text file or email up to 12 MiB.");
+                    }
+                    entry.put("filename",name);
+                    if (uris.size() == 1) { showSingleImport(entry); return; }
+                    results.put(entry);
                 }
-                String mime = getContentResolver().getType(uri);
-                if (name==null || name.trim().isEmpty()) name="Document";
-                if (!name.contains(".")) {
-                    String extension = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);
-                    if (extension!=null) name += "."+extension;
-                }
-                try (InputStream input = getContentResolver().openInputStream(uri)) {
-                    if (input==null) throw new java.io.IOException();
-                    importStream(input,name);
-                }
-            } catch (Exception error) { showError("Could not read this file. Choose a PDF, PNG, JPG, text file or email up to 12 MB."); }
+                deliverEntry(new JSONObject().put("type","batch-imported").put("files",results));
+            } catch (org.json.JSONException error) { showError("Open your inbox to see the documents already saved."); }
         });
     }
-    private void importStream(InputStream input, String filename) throws Exception {
+
+    private JSONObject readStream(InputStream input, String filename) throws Exception {
         File temporary = File.createTempFile("daykeep-import-", ".tmp", getCacheDir());
         try {
             try (OutputStream out = new FileOutputStream(temporary)) { copy(input,out,MAX_UPLOAD); }
-            importLocalFile(temporary,filename);
+            return readLocalFile(temporary, filename);
         } finally { temporary.delete(); }
     }
-    private void importLocalFile(File file, String filename) throws Exception {
-        deliverEntry(new JSONObject().put("type","import-started"));
+
+    private JSONObject readLocalFile(File file, String filename) throws Exception {
         JSONObject result = new JSONObject(RuntimeBridge.get(this)
                 .call("import_local_document",filename,file.getAbsolutePath()).toString());
-        if (result.getInt("status") >= 400) { showError(result.getJSONObject("body").optString("detail","Could not import this document.")); return; }
-        deliverEntry(new JSONObject().put("type","imported").put("document_id",result.getJSONObject("body").getString("id")));
+        JSONObject body = result.getJSONObject("body");
+        int status = result.getInt("status");
+        if (status >= 400) return new JSONObject().put("error",body.optString("detail","Could not import this document."));
+        return new JSONObject().put("document_id",body.getString("id")).put("existing",status == 200);
+    }
+
+    private void showSingleImport(JSONObject entry) throws org.json.JSONException {
+        if (entry.has("error")) { showError(entry.getString("error")); return; }
+        deliverEntry(entry.put("type","imported"));
+    }
+
+    private void importLocalFile(File file, String filename) throws Exception {
+        deliverEntry(new JSONObject().put("type","import-started"));
+        showSingleImport(readLocalFile(file, filename));
     }
     private void enableAlerts() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {

@@ -376,6 +376,15 @@ def create_app(data_dir=None, start_worker=True):
         repo.delete("items", identifier)
         return {"deleted": True}
 
+    @app.post("/api/items/{identifier}/snooze")
+    def snooze_item(identifier: str, payload: dict, _=Depends(authenticated)):
+        try:
+            return repo.snooze_item(identifier, payload)
+        except KeyError:
+            raise HTTPException(404, "That reminder was not found.") from None
+        except CompletionConflict as exc:
+            raise HTTPException(409, str(exc)) from None
+
     @app.post("/api/items/{identifier}/complete")
     def complete_item(identifier: str, payload: dict | None = None, _=Depends(authenticated)):
         try:

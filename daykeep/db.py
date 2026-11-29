@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 import hashlib
 import json
 import os
@@ -115,6 +116,36 @@ class Repository:
             cursor = con.execute("DELETE FROM records WHERE collection=? AND id=?", (kind, identifier))
         return cursor.rowcount > 0
 
+    def snooze_item(self, identifier, payload, now=None):
+        if set(payload) != {"preset", "expected_due_date"} or payload["preset"] not in ("hour", "tomorrow"):
+            raise ValueError("Choose one hour or tomorrow morning and provide the current due date.")
+        now = now or datetime.now(timezone.utc)
+        until = now + timedelta(hours=1)
+        if payload["preset"] == "tomorrow":
+            zone = ZoneInfo(self.get_settings()["timezone"])
+            tomorrow = now.astimezone(zone).date() + timedelta(days=1)
+            until = datetime.combine(tomorrow, time(9), zone)
+        with self.lock, self.connection() as con:
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute("SELECT payload FROM records WHERE collection='items' AND id=?", (identifier,)).fetchone()
+            if not row:
+                raise KeyError(identifier)
+            item = json.loads(row["payload"])
+            due = item.get("due_date")
+            if not due or due != payload["expected_due_date"] or item.get("status") != "active" or not item.get("confirmed"):
+                raise CompletionConflict("Reopen this reminder to see its current deadline.")
+            item["snoozed_until"] = until.astimezone(timezone.utc).isoformat(timespec="seconds")
+            item["updated_at"] = utcnow()
+            con.execute("UPDATE records SET payload=? WHERE collection='items' AND id=?", (json.dumps(item), identifier))
+            rows = con.execute("""SELECT n.id, n.payload FROM records n JOIN notification_keys k ON k.notification_id=n.id
+                                  WHERE n.collection='notifications' AND k.key GLOB ?""", (f"due:{identifier}:{due}:*",)).fetchall()
+            for notice in rows:
+                value = json.loads(notice["payload"])
+                if not value.get("read"):
+                    value["read"] = True
+                    con.execute("UPDATE records SET payload=? WHERE collection='notifications' AND id=?", (json.dumps(value), notice["id"]))
+        return item
+
     def complete_item(self, identifier, payload):
         """Record one occurrence and its history in the same SQLite transaction."""
         from .finance import advance_due_date
@@ -138,6 +169,7 @@ class Repository:
                 item["due_date"] = advance_due_date(due, item["recurrence"], item.get("anchor_day"), item.get("anchor_month"))
             else:
                 item["status"] = "completed"
+            item.pop("snoozed_until", None)
             item["updated_at"] = utcnow()
             event = {"id": uuid.uuid4().hex, "item_id": identifier, "event": "completed", "due_date": due,
                      "amount_minor": item.get("amount_minor"), "currency": item["currency"], "created_at": item["updated_at"]}
