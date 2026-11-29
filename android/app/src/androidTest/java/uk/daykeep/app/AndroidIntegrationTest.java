@@ -79,7 +79,7 @@ public class AndroidIntegrationTest {
             awaitUi(scenario, "document.body.innerText.includes('Your agenda')");
             assertTrue(evaluate(scenario, "document.body.innerText").contains("Daykeep"));
             evaluate(scenario, "document.querySelector('[data-action=add-item]').click()");
-            awaitUi(scenario, "document.querySelector('dialog[open] form[data-form=item]') !== null");
+            awaitUi(scenario, "document.querySelector('dialog[open] form[data-form=quick]') !== null");
         }
     }
 
@@ -121,8 +121,96 @@ public class AndroidIntegrationTest {
             android.content.Intent open = new android.content.Intent(context,MainActivity.class)
                     .setAction(DaykeepWorker.OPEN_NOTIFICATIONS).putExtra("daykeep_notification_id",noteId);
             try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(open)) {
-                awaitUi(scenario,"document.querySelector('dialog[open] input[name=title]')?.value === 'Notification routing check'");
+                awaitUi(scenario,"document.querySelector('dialog[open] #dialog-title')?.textContent === 'Notification routing check'");
             }
         } finally { bridge.call("dispatch","DELETE","/api/items/" + id,"{}"); }
+    }
+    @Test public void quickReminderShortcutSavesTomorrowAndSearchFindsIt() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        RuntimeBridge bridge = RuntimeBridge.get(context);
+        android.content.Intent open = new android.content.Intent(context,MainActivity.class).setAction("uk.daykeep.app.QUICK_REMINDER");
+        String title="Bring library card";
+        try (ActivityScenario<MainActivity> scenario=ActivityScenario.launch(open)) {
+            awaitUi(scenario,"!!document.querySelector('dialog[open] form[data-form=quick]')");
+            evaluate(scenario,"document.querySelector('dialog input[name=title]').value='Bring library card'; document.querySelectorAll('[data-action=pick-date]')[1].click();document.querySelector('dialog button[type=submit]').click()");
+            awaitUi(scenario,"document.querySelector('main').innerText.includes('Bring library card')");
+            evaluate(scenario,"document.querySelector('[data-action=dismiss-alert-offer]')?.click();document.querySelector('[data-action=open-search]').click()");
+            evaluate(scenario,"let q=document.querySelector('#find-everything');q.value='library card';q.dispatchEvent(new Event('input'))");
+            awaitUi(scenario,"document.querySelector('#find-results')?.innerText.includes('Bring library card')===true");
+            evaluate(scenario,"document.querySelector('.find-row').click()");
+            awaitUi(scenario,"document.querySelector('dialog[open] [data-action=complete]')!==null");
+            evaluate(scenario,"document.querySelector('dialog [data-action=complete]').click()");
+            awaitUi(scenario,"!document.querySelector('dialog[open]')");
+            org.json.JSONArray items=new JSONObject(bridge.call("dispatch","GET","/api/items","{}").toString())
+                    .getJSONObject("body").getJSONArray("items");
+            boolean found=false;
+            for(int i=0;i<items.length();i++){
+                JSONObject record=items.getJSONObject(i);
+                if(title.equals(record.getString("title"))){
+                    assertEquals("completed",record.getString("status"));
+                    assertEquals(java.time.LocalDate.now(java.time.ZoneId.of("Europe/London")).plusDays(1).toString(),record.getString("due_date"));
+                    bridge.call("dispatch","DELETE","/api/items/"+record.getString("id"),"{}");
+                    found=true;
+                }
+            }
+            assertTrue(found);
+        }
+    }
+
+    @Test public void sharedLinkCreatesOnlyADraft() throws Exception {
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        RuntimeBridge bridge=RuntimeBridge.get(context);
+        String before=bridge.call("dispatch","GET","/api/watches","{}").toString();
+        android.content.Intent share=new android.content.Intent(context,MainActivity.class)
+                .setAction(android.content.Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(android.content.Intent.EXTRA_TEXT,"https://example.org/vacancies")
+                .putExtra(android.content.Intent.EXTRA_SUBJECT,"Library jobs");
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(share)){
+            awaitUi(scenario,"document.querySelector('dialog[open] input[name=url]')?.value === 'https://example.org/vacancies'");
+            assertEquals("\"Library jobs\"",evaluate(scenario,"document.querySelector('dialog input[name=title]').value"));
+            assertEquals(before,bridge.call("dispatch","GET","/api/watches","{}").toString());
+        }
+    }
+
+    @Test public void cameraResultImportsAndOriginalCanOpenReadOnly() throws Exception {
+        android.app.Instrumentation instrument=InstrumentationRegistry.getInstrumentation();
+        Context context=instrument.getTargetContext();
+        AtomicReference<Boolean> viewed=new AtomicReference<>(false);
+        AtomicReference<String> failure=new AtomicReference<>();
+        android.app.Instrumentation.ActivityMonitor camera=new android.app.Instrumentation.ActivityMonitor(){
+            @Override public android.app.Instrumentation.ActivityResult onStartActivity(android.content.Intent intent){
+                if(android.provider.MediaStore.ACTION_IMAGE_CAPTURE.equals(intent.getAction())){
+                    android.net.Uri output=intent.getParcelableExtra(android.provider.MediaStore.EXTRA_OUTPUT);
+                    try(java.io.OutputStream stream=context.getContentResolver().openOutputStream(output)){
+                        Bitmap bitmap=Bitmap.createBitmap(1000,350,Bitmap.Config.ARGB_8888);
+                        Canvas canvas=new Canvas(bitmap);canvas.drawColor(Color.WHITE);
+                        Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);ink.setTextSize(58);ink.setColor(Color.BLACK);
+                        canvas.drawText("DAYKEEP SHOP",40,100,ink);canvas.drawText("Receipt 14.95",40,210,ink);
+                        assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG,90,stream));bitmap.recycle();
+                    }catch(Exception e){failure.set(e.toString());}
+                    return new android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_OK,null);
+                }
+                if(android.content.Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData()!=null
+                        && (context.getPackageName()+".files").equals(intent.getData().getAuthority())){
+                    try(java.io.InputStream input=context.getContentResolver().openInputStream(intent.getData())){
+                        viewed.set(input.read()==0xff && input.read()==0xd8 &&
+                                (intent.getFlags() & android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)!=0 &&
+                                (intent.getFlags() & android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)==0);
+                    }catch(Exception e){failure.set(e.toString());}
+                    return new android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_OK,null);
+                }
+                return null;
+            }
+        };
+        instrument.addMonitor(camera);
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+            awaitUi(scenario,"!!document.querySelector('[data-action=scan-receipt]')");
+            evaluate(scenario,"document.querySelector('[data-action=scan-receipt]').click()");
+            awaitUi(scenario,"document.querySelector('dialog[open]')?.innerText.includes('14.95')===true");
+            evaluate(scenario,"document.querySelector('dialog [data-action=open-original]').click()");
+            long deadline=android.os.SystemClock.elapsedRealtime()+10000;
+            while(!viewed.get() && failure.get()==null && android.os.SystemClock.elapsedRealtime()<deadline)Thread.sleep(50);
+            assertNull(failure.get());assertTrue("Original viewer received the JPEG with a read grant",viewed.get());
+        }finally{instrument.removeMonitor(camera);}
     }
 }

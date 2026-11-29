@@ -15,7 +15,6 @@ import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
-import android.util.Base64;
 import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -31,7 +30,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -46,7 +44,7 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity {
     private static final String ORIGIN = "https://appassets.androidplatform.net";
     private static final String HOME = ORIGIN + "/static/index.html";
-    private static final int CHOOSE_FILE=101, SAVE_FILE=102, RESTORE_FILE=103, NOTIFICATIONS=104;
+    private static final int CHOOSE_FILE=101, SAVE_FILE=102, RESTORE_FILE=103, NOTIFICATIONS=104, IMPORT_FILE=105, CAPTURE_PHOTO=106;
     private static final int MAX_UPLOAD=12*1024*1024;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private WebView web;
@@ -60,6 +58,8 @@ public final class MainActivity extends Activity {
     private String pendingRoute = "";
     private boolean pageReady;
     private Intent sharedIntent;
+    private File cameraFile;
+    private final java.util.ArrayDeque<JSONObject> entryQueue = new java.util.ArrayDeque<>();
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -78,12 +78,16 @@ public final class MainActivity extends Activity {
             String path=saved.getString("pendingExport"); if(path!=null) pendingExport=new File(path);
             pendingExportName=saved.getString("pendingExportName");
         }
-        if (saved != null && saved.containsKey("notification_route")
-                && DaykeepWorker.OPEN_NOTIFICATIONS.equals(getIntent().getAction())) {
+        if (saved != null) {
             pendingRoute = saved.getString("notification_route", "");
-        } else {
-            handleIntent(getIntent());
-        }
+            String photo = saved.getString("camera_file");
+            if (photo != null) cameraFile = new File(photo);
+            sharedIntent = saved.getParcelable("shared_intent");
+            try {
+                org.json.JSONArray queued = new org.json.JSONArray(saved.getString("entries", "[]"));
+                for (int i=0; i<queued.length(); i++) entryQueue.add(queued.getJSONObject(i));
+            } catch (org.json.JSONException ignored) { }
+        } else { handleIntent(getIntent()); }
         executor.execute(()->{
             try { RuntimeBridge.get(this).initialize(); runOnUiThread(this::openInterface); DaykeepApp.checkSoon(this); }
             catch(Exception error) { runOnUiThread(()->{progress.setVisibility(View.GONE);message.setText("Daykeep could not open. Your stored records have not been deleted.\n\nClose the app and try again.");}); }
@@ -135,7 +139,7 @@ public final class MainActivity extends Activity {
             @Override public void onPageFinished(WebView view,String url){
                 if(!trustedPage) return;
                 pageReady=true; message.setVisibility(View.GONE);progress.setVisibility(View.GONE);web.setVisibility(View.VISIBLE);
-                route(); importSharedIntent();
+                route(); importSharedIntent(); flushEntries();
             }
             @Override public void onReceivedSslError(WebView view,android.webkit.SslErrorHandler handler,android.net.http.SslError error){ handler.cancel(); }
             @Override public boolean onRenderProcessGone(WebView view,android.webkit.RenderProcessGoneDetail detail){
@@ -162,7 +166,7 @@ public final class MainActivity extends Activity {
     private static boolean isTrusted(Uri uri){return "https".equals(uri.getScheme()) && "appassets.androidplatform.net".equals(uri.getHost()) && (uri.getPort()==-1 || uri.getPort()==443);}
     private void callback(String id,String result){runOnUiThread(()->{if(web!=null&&trustedPage&&!isDestroyed())web.evaluateJavascript("window.DaykeepNativeResult && window.DaykeepNativeResult("+JSONObject.quote(id)+","+JSONObject.quote(result)+");",null);});}
     private void event(JSONObject value){runOnUiThread(()->{if(web!=null&&trustedPage&&!isDestroyed())web.evaluateJavascript("window.DaykeepNativeEvent && window.DaykeepNativeEvent("+JSONObject.quote(value.toString())+");",null);});}
-    private void showError(String text){try{event(new JSONObject().put("type","error").put("message",text));}catch(Exception ignored){} runOnUiThread(()->Toast.makeText(this,text,Toast.LENGTH_LONG).show());}
+    private void showError(String text){try{deliverEntry(new JSONObject().put("type","error").put("message",text));}catch(Exception ignored){} }
     private String errorResult(String text){try{return new JSONObject().put("status",500).put("body",new JSONObject().put("detail",text)).toString();}catch(Exception ignored){return "{\"status\":500,\"body\":{\"detail\":\"Could not finish this action\"}}";}}
 
     private final class Bridge {
@@ -173,8 +177,15 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public void exportFile(String path){if(trustedPage)runOnUiThread(()->prepareExport(path));}
         @JavascriptInterface public void restoreBackup(){if(trustedPage)runOnUiThread(()->{Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip");try{startActivityForResult(intent,RESTORE_FILE);}catch(ActivityNotFoundException e){showError("No file picker is available.");}});}
+        @JavascriptInterface public void scanReceipt(){ if(trustedPage)runOnUiThread(MainActivity.this::takeReceiptPhoto); }
+        @JavascriptInterface public void chooseDocument(){ if(trustedPage)runOnUiThread(MainActivity.this::chooseDocument); }
+        @JavascriptInterface public void viewOriginal(String id){ if(trustedPage)openOriginal(id); }
+        @JavascriptInterface public void saveSharedText(String value){ if(trustedPage)importNote(value); }
         @JavascriptInterface public void requestNotifications(){
             if (trustedPage) runOnUiThread(MainActivity.this::enableAlerts);
+        }
+        @JavascriptInterface public void dismissAlertOffer(){
+            if(trustedPage)getPreferences(MODE_PRIVATE).edit().putBoolean("alert_offer_dismissed",true).apply();
         }
         @JavascriptInterface public void openNotificationSettings(){if(trustedPage)runOnUiThread(()->openSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));}
         @JavascriptInterface public void openBatterySettings(){if(trustedPage)runOnUiThread(()->openSettings(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)));}
@@ -185,7 +196,7 @@ public final class MainActivity extends Activity {
                 PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);
                 android.app.NotificationChannel channel=manager.getNotificationChannel(DaykeepApp.CHANNEL_ID);
                 boolean allowed=manager.areNotificationsEnabled() && channel!=null && channel.getImportance()!=NotificationManager.IMPORTANCE_NONE && (Build.VERSION.SDK_INT<33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED);
-                return new JSONObject().put("notifications_enabled",allowed).put("battery_optimization_ignored",power.isIgnoringBatteryOptimizations(getPackageName())).put("version",BuildConfig.VERSION_NAME).toString();
+                return new JSONObject().put("notifications_enabled",allowed).put("battery_optimization_ignored",power.isIgnoringBatteryOptimizations(getPackageName())).put("alert_offer_dismissed",getPreferences(MODE_PRIVATE).getBoolean("alert_offer_dismissed",false)).put("version",BuildConfig.VERSION_NAME).toString();
             }catch(Exception e){return "{}";}
         }
     }
@@ -210,6 +221,23 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         Uri uri=data==null?null:data.getData();
+        if (request == IMPORT_FILE) {
+            if (result == RESULT_OK && uri != null) importContent(uri);
+            return;
+        }
+        if (request == CAPTURE_PHOTO) {
+            File photo = cameraFile;
+            cameraFile = null;
+            if (photo == null) return;
+            revokeUriPermission(fileUri(photo,"Receipt.jpg"), Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            if (result != RESULT_OK) { photo.delete(); return; }
+            executor.execute(() -> {
+                try { importLocalFile(photo,"Receipt-"+java.time.LocalDate.now()+".jpg"); }
+                catch (Exception error) { showError("Could not read this photo. Use Choose file to import an image."); }
+                finally { photo.delete(); }
+            });
+            return;
+        }
         if(request==CHOOSE_FILE){if(fileCallback!=null){fileCallback.onReceiveValue(result==RESULT_OK&&uri!=null?new Uri[]{uri}:null);fileCallback=null;}return;}
         if(request==SAVE_FILE){File source=pendingExport;pendingExport=null;if(result==RESULT_OK&&uri!=null&&source!=null)executor.execute(()->{try(InputStream input=new FileInputStream(source);OutputStream out=getContentResolver().openOutputStream(uri,"w")){if(out==null)throw new IllegalStateException();copy(input,out,Long.MAX_VALUE);runOnUiThread(()->Toast.makeText(this,"File saved",Toast.LENGTH_SHORT).show());}catch(Exception e){showError("The file could not be saved. Please choose a different location.");}finally{cleanupExport(source);}});else cleanupExport(source);return;}
         if(request==RESTORE_FILE&&result==RESULT_OK&&uri!=null){
@@ -230,6 +258,12 @@ public final class MainActivity extends Activity {
         if (DaykeepWorker.OPEN_NOTIFICATIONS.equals(intent.getAction())) {
             String id = intent.getStringExtra("daykeep_notification_id");
             pendingRoute = id != null && id.matches("[a-f0-9]{32}") ? "#notifications/" + id : "#notifications";
+        } else if ("uk.daykeep.app.QUICK_REMINDER".equals(intent.getAction())
+                || "uk.daykeep.app.SEARCH".equals(intent.getAction()) || "uk.daykeep.app.SCAN".equals(intent.getAction())) {
+            String action = intent.getAction();
+            String entry = action.endsWith(".SEARCH") ? "search" : action.endsWith(".SCAN") ? "scan" : "quick";
+            try { deliverEntry(new JSONObject().put("type","shortcut").put("action",entry)); }
+            catch (org.json.JSONException ignored) { }
         } else if (Intent.ACTION_SEND.equals(intent.getAction())) {
             sharedIntent = new Intent(intent);
         }
@@ -244,20 +278,134 @@ public final class MainActivity extends Activity {
         } catch (org.json.JSONException ignored) { }
         pendingRoute = "";
     }
-    private void importSharedIntent(){
-        if(sharedIntent==null)return;Intent intent=sharedIntent;sharedIntent=null;
-        Uri uri=Build.VERSION.SDK_INT>=33?intent.getParcelableExtra(Intent.EXTRA_STREAM,Uri.class):intent.getParcelableExtra(Intent.EXTRA_STREAM);
-        CharSequence text=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
-        if(uri==null&&text==null)return;
-        executor.execute(()->{try{
-            String filename="Shared-note.txt";byte[] content;
-            if(uri!=null){if(!"content".equals(uri.getScheme()))throw new IllegalArgumentException();try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())filename=c.getString(0);}try(InputStream input=getContentResolver().openInputStream(uri);ByteArrayOutputStream output=new ByteArrayOutputStream()){if(input==null)throw new IllegalArgumentException();copy(input,output,MAX_UPLOAD);content=output.toByteArray();}}
-            else{content=text.toString().getBytes(StandardCharsets.UTF_8);if(content.length>MAX_UPLOAD)throw new IllegalArgumentException();}
-            JSONObject body=new JSONObject().put("filename",filename).put("content_base64",Base64.encodeToString(content,Base64.NO_WRAP));
-            JSONObject response=new JSONObject(RuntimeBridge.get(this).call("dispatch","POST","/api/documents",body.toString()).toString());
-            if(response.getInt("status")>=400){showError(response.getJSONObject("body").optString("detail","Could not import this document."));return;}
-            event(new JSONObject().put("type","imported").put("document_id",response.getJSONObject("body").getString("id")));
-        }catch(Exception e){showError("Could not import this file. Use a PDF, PNG, JPG, text file or saved email smaller than 12 MB.");}});
+    private void deliverEntry(JSONObject entry) {
+        runOnUiThread(() -> {
+            if (isDestroyed() || isFinishing()) return;
+            if (pageReady && trustedPage) event(entry);
+            else entryQueue.add(entry);
+        });
+    }
+    private void flushEntries() {
+        while (!entryQueue.isEmpty()) event(entryQueue.remove());
+    }
+    private void chooseDocument() {
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,new String[]{
+                    "application/pdf","image/png","image/jpeg","text/plain","message/rfc822"});
+        try { startActivityForResult(pick, IMPORT_FILE); }
+        catch (ActivityNotFoundException e) { showError("No file picker is available on this phone."); }
+    }
+    private Uri fileUri(File file, String name) {
+        return androidx.core.content.FileProvider.getUriForFile(this, getPackageName()+".files", file, name);
+    }
+    private void takeReceiptPhoto() {
+        if (cameraFile != null) return;
+        try {
+            File directory = new File(getCacheDir(),"receipt-camera");
+            if (!directory.isDirectory() && !directory.mkdirs()) throw new java.io.IOException();
+            cameraFile = File.createTempFile("receipt-", ".jpg", directory);
+            Uri output = fileUri(cameraFile, "Receipt.jpg");
+            Intent camera = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                    .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, output);
+            camera.setClipData(android.content.ClipData.newRawUri("Receipt",output));
+            camera.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            startActivityForResult(camera, CAPTURE_PHOTO);
+        } catch (Exception failure) {
+            if (cameraFile != null) cameraFile.delete();
+            cameraFile = null;
+            showError("The camera could not open. Use Choose file to add a photo.");
+        }
+    }
+    private void openOriginal(String id) {
+        if (id == null || !id.matches("[A-Za-z0-9_-]{1,128}")) return;
+        executor.execute(() -> {
+            try {
+                JSONObject result = new JSONObject(RuntimeBridge.get(this)
+                        .call("export_file","/api/documents/"+id+"/download").toString());
+                File source = new File(result.getString("path")).getCanonicalFile();
+                if (!new File(getFilesDir(),"daykeep/uploads").getCanonicalFile().equals(source.getParentFile())
+                        || !source.isFile()) throw new java.io.IOException();
+                String name = result.getString("filename");
+                Uri uri = fileUri(source,name);
+                Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri,result.getString("mime"))
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                view.setClipData(android.content.ClipData.newRawUri(name,uri));
+                runOnUiThread(() -> {
+                    try { startActivity(view); }
+                    catch (ActivityNotFoundException error) { showError("No viewer for this file is installed. Use Save original to keep a copy."); }
+                });
+            } catch (Exception failure) { showError("The original could not be opened."); }
+        });
+    }
+    private void importSharedIntent() {
+        if (sharedIntent == null) return;
+        Intent intent = sharedIntent;
+        sharedIntent = null;
+        Uri uri = Build.VERSION.SDK_INT >= 33 ? intent.getParcelableExtra(Intent.EXTRA_STREAM,Uri.class)
+                : intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        if (uri != null) { importContent(uri); return; }
+        CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        if (text == null) return;
+        String value = text.toString();
+        String stripped = value.trim();
+        if (stripped.length() <= 2600) {
+            String[] lines = stripped.split("\\r?\\n");
+            String last = lines[lines.length-1].trim();
+            Uri link = Uri.parse(last);
+            if (("https".equalsIgnoreCase(link.getScheme()) || "http".equalsIgnoreCase(link.getScheme()))
+                    && link.getHost() != null && link.getUserInfo() == null && !last.matches(".*\\s.*") && last.length() <= 2048
+                    && (lines.length==1 || (lines.length==2 && lines[0].length()<=200))) {
+                String title = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+                if (title==null || title.trim().isEmpty()) title=lines.length==2?lines[0].trim():link.getHost();
+                try { deliverEntry(new JSONObject().put("type","shared-link").put("url",last)
+                        .put("title",title.substring(0,Math.min(title.length(),200))).put("text",stripped)); }
+                catch (org.json.JSONException ignored) { }
+                return;
+            }
+        }
+        importNote(value);
+    }
+    private void importNote(String value) {
+        if (value == null || value.length() > MAX_UPLOAD) { showError("This note is too large."); return; }
+        executor.execute(() -> {
+            try { importStream(new ByteArrayInputStream(value.getBytes(StandardCharsets.UTF_8)), "Shared-note.txt"); }
+            catch (Exception error) { showError("The shared note could not be imported."); }
+        });
+    }
+    private void importContent(Uri uri) {
+        if (!"content".equals(uri.getScheme())) { showError("Choose the file from your phone’s file picker."); return; }
+        executor.execute(() -> {
+            try {
+                String name = null;
+                try (Cursor cursor = getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) {
+                    if (cursor != null && cursor.moveToFirst()) name = cursor.getString(0);
+                }
+                String mime = getContentResolver().getType(uri);
+                if (name==null || name.trim().isEmpty()) name="Document";
+                if (!name.contains(".")) {
+                    String extension = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);
+                    if (extension!=null) name += "."+extension;
+                }
+                try (InputStream input = getContentResolver().openInputStream(uri)) {
+                    if (input==null) throw new java.io.IOException();
+                    importStream(input,name);
+                }
+            } catch (Exception error) { showError("Could not read this file. Choose a PDF, PNG, JPG, text file or email up to 12 MB."); }
+        });
+    }
+    private void importStream(InputStream input, String filename) throws Exception {
+        File temporary = File.createTempFile("daykeep-import-", ".tmp", getCacheDir());
+        try {
+            try (OutputStream out = new FileOutputStream(temporary)) { copy(input,out,MAX_UPLOAD); }
+            importLocalFile(temporary,filename);
+        } finally { temporary.delete(); }
+    }
+    private void importLocalFile(File file, String filename) throws Exception {
+        deliverEntry(new JSONObject().put("type","import-started"));
+        JSONObject result = new JSONObject(RuntimeBridge.get(this)
+                .call("import_local_document",filename,file.getAbsolutePath()).toString());
+        if (result.getInt("status") >= 400) { showError(result.getJSONObject("body").optString("detail","Could not import this document.")); return; }
+        deliverEntry(new JSONObject().put("type","imported").put("document_id",result.getJSONObject("body").getString("id")));
     }
     private void enableAlerts() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -275,7 +423,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();notificationStatusChanged();}
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);if(code==NOTIFICATIONS){notificationStatusChanged();DaykeepApp.checkSoon(this);}}
     @Override public void onBackPressed(){if(web!=null&&trustedPage)web.evaluateJavascript("window.DaykeepNativeBack ? window.DaykeepNativeBack() : false",value->{if(!"true".equals(value))super.onBackPressed();});else super.onBackPressed();}
-    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("notification_route",pendingRoute);if(pendingExport!=null)state.putString("pendingExport",pendingExport.getPath());state.putString("pendingExportName",pendingExportName);}
+    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("notification_route",pendingRoute);state.putParcelable("shared_intent",sharedIntent);state.putString("entries",new org.json.JSONArray(entryQueue).toString());if(cameraFile!=null)state.putString("camera_file",cameraFile.getAbsolutePath());if(pendingExport!=null)state.putString("pendingExport",pendingExport.getPath());state.putString("pendingExportName",pendingExportName);}
     WebView webViewForTests(){return web;}
     @Override protected void onDestroy(){if(fileCallback!=null){fileCallback.onReceiveValue(null);fileCallback=null;}trustedPage=false;if(web!=null){web.removeJavascriptInterface("DaykeepNative");container.removeView(web);web.destroy();web=null;}executor.shutdown();super.onDestroy();}
 }

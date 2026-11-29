@@ -68,6 +68,20 @@ class MobileTests(unittest.TestCase):
         self.call('PATCH', '/api/items/' + item['id'], {'due_date': '2027-02-28'})
         self.assertIsNone(json.loads(mobile.pending_notification(latest['id'])))
 
+    def test_local_picker_and_camera_import_preserve_and_deduplicate_originals(self):
+        source = Path(self.temporary.name) / 'picked.tmp'
+        source.write_bytes(b'Receipt number ABC-144, total 15.00')
+        first = json.loads(mobile.import_local_document('Receipt.txt', source))
+        self.assertEqual(first['status'], 201)
+        repeated = json.loads(mobile.import_local_document('Receipt.txt', source))
+        self.assertEqual(first['body']['id'], repeated['body']['id'])
+        self.assertEqual(len(self.repo.public_documents()), 1)
+        result = json.loads(mobile.export_file('/api/documents/' + first['body']['id'] + '/download'))
+        self.assertEqual(Path(result['path']).read_bytes(), source.read_bytes())
+        self.assertEqual(json.loads(mobile.import_local_document('fake.jpg', source))['status'], 400)
+        source.write_bytes(b'x' * (mobile.MAX_UPLOAD+1))
+        self.assertEqual(json.loads(mobile.import_local_document('huge.txt', source))['status'], 400)
+
     def test_mobile_imports_without_web_dependencies(self):
         code = '''
 import sys
@@ -92,7 +106,7 @@ print('portable')
         state = self.call('GET', '/api/state')['body']
         self.assertTrue(state['capabilities']['native'])
         self.assertTrue(state['capabilities']['background'])
-        self.assertEqual(state['capabilities']['version'], '1.1.0')
+        self.assertEqual(state['capabilities']['version'], '1.2.0')
         self.assertFalse(self.repo.has_password())
 
     def test_crud_recurring_deadline_and_history(self):

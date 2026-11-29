@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="quick" android:shortcutShortLabel="@string/shortcut_quick" android:icon="@drawable/ic_launcher">
+        <intent android:action="uk.daykeep.app.QUICK_REMINDER" android:targetPackage="uk.daykeep.app" android:targetClass="uk.daykeep.app.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="scan" android:shortcutShortLabel="@string/shortcut_scan" android:icon="@drawable/ic_launcher">
+        <intent android:action="uk.daykeep.app.SCAN" android:targetPackage="uk.daykeep.app" android:targetClass="uk.daykeep.app.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="search" android:shortcutShortLabel="@string/shortcut_search" android:icon="@drawable/ic_launcher">
+        <intent android:action="uk.daykeep.app.SEARCH" android:targetPackage="uk.daykeep.app" android:targetClass="uk.daykeep.app.MainActivity" />
+    </shortcut>
+</shortcuts>

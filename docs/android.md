@@ -1,6 +1,6 @@
 # Daykeep for Android
 
-Daykeep 1.1.0 is a self-contained Android app. It bundles its Python engine, SQLite database, interface and Latin-script OCR model. No Termux, separate server, paid AI API or bank connection is needed. The application ID is `uk.daykeep.app`; the personal release APK supports Android 8.0+ on arm64 phones. Source builds also support x86_64 for testing.
+Daykeep 1.2.0 is a self-contained Android app. It bundles its Python engine, SQLite database, interface and Latin-script OCR model. No Termux, separate server, paid AI API or bank connection is needed. The application ID is `uk.daykeep.app`; the personal release APK supports Android 8.0+ on arm64 phones. Source builds also support x86_64 for testing.
 
 ## Install and start
 
@@ -14,6 +14,13 @@ OCR input and recognized text stay on the phone. Google ML Kit may send SDK perf
 Daykeep uses your phone's screen lock and Android app isolation; it does not ask you to create another password. Anyone using your unlocked phone can open it. Uninstalling or clearing app storage removes its records, so keep your own backup.
 
 ## Everyday use
+
+- From **Today**, tap **Add reminder**, type a title, choose **Today**, **Tomorrow**, **In a week**, or a calendar date, and save. **More details** carries your entries into the full editor.
+- **Scan receipt** opens your phone’s camera. **Choose file** imports a selected document directly for review. **Open original** opens the selected file in an installed viewer.
+- Tap the magnifying glass on any main screen to search names, companies, recognised receipt text and watch details. A reminder opens with its due date, linked receipt and completion action.
+- Share a single public web link to Daykeep to start a watch with its URL filled in. Review the rules and tap **Save watch**, or choose **Save as text instead**.
+- On launchers that support app shortcuts, press and hold Daykeep’s icon to add a reminder, scan a receipt or search.
+
 
 - **Today** shows overdue and upcoming dates. **Needs review** in the inbox groups unfiled documents and unconfirmed reminders. Choose **File without a reminder** to clear paperwork that has no deadline. You can move it back to review later.
 - **30-day schedule** lists each expected payment from today through the following 29 days, grouped by date. Weekly repeats count separately. Totals are shown per currency and omit amounts you have left blank. Recording a payment advances one instalment.

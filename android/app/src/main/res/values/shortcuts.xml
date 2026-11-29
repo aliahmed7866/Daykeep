@@ -1,0 +1,5 @@
+<resources>
+    <string name="shortcut_quick">Add reminder</string>
+    <string name="shortcut_scan">Scan receipt</string>
+    <string name="shortcut_search">Search Daykeep</string>
+</resources>

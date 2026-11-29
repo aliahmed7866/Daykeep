@@ -26,7 +26,7 @@ from .db import CompletionConflict, Repository, utcnow
 from .domain import (_text, _validate_item, _validate_watch, _validate_settings,
                      _public_document, _calendar_escape, _fold_line)
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 MAX_UPLOAD = 12 * 1024 * 1024
 MAX_JSON = 17 * 1024 * 1024
 _lock = threading.RLock()
@@ -125,6 +125,18 @@ def _capabilities():
     return {"native": True, "version": VERSION, "pdf": True, "ocr": True,
             "email": True, "background": True, "notifications": "android",
             "worker_last_run": runtime.get("last_run"), "worker_error": runtime.get("error")}
+
+
+def import_local_document(filename, source):
+    """Read a capture or picker result staged by the Android activity."""
+    try:
+        with open(str(source), "rb") as stream:
+            content = stream.read(MAX_UPLOAD + 1)
+        with _lock:
+            return _result(_public_document(_ingest_document(_repository(), str(filename), content)), 201)
+    except (OSError, ValueError) as exc:
+        detail = str(exc) if isinstance(exc, ValueError) else "Daykeep could not read the selected file."
+        return _result({"detail": detail}, 400)
 
 
 def _ingest_document(repo, filename, content, extract=True):
