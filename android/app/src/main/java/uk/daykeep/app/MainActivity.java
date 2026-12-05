@@ -78,6 +78,11 @@ public final class MainActivity extends Activity {
         progress = new ProgressBar(this);
         container.addView(message); container.addView(progress);
         setContentView(container);
+        container.requestApplyInsets();
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
+        }
         if(saved!=null) {
             String path=saved.getString("pendingExport"); if(path!=null) pendingExport=new File(path);
             pendingExportName=saved.getString("pendingExportName");
@@ -489,7 +494,14 @@ public final class MainActivity extends Activity {
     private void notificationStatusChanged(){try{event(new JSONObject().put("type","notification-settings-changed"));}catch(Exception ignored){}}
     @Override protected void onResume(){super.onResume();notificationStatusChanged();}
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);if(code==NOTIFICATIONS){notificationStatusChanged();DaykeepApp.checkSoon(this);}}
-    @Override public void onBackPressed(){if(web!=null&&trustedPage)web.evaluateJavascript("window.DaykeepNativeBack ? window.DaykeepNativeBack() : false",value->{if(!"true".equals(value))super.onBackPressed();});else super.onBackPressed();}
+    @Override public void onBackPressed(){handleBack();}
+    private void handleBack(){
+        if(isFinishing() || isDestroyed()) return;
+        if(web!=null && trustedPage) web.evaluateJavascript(
+                "window.DaykeepNativeBack ? window.DaykeepNativeBack() : false",
+                value->{if(!"true".equals(value) && !isFinishing() && !isDestroyed()) finish();});
+        else finish();
+    }
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("notification_route",pendingRoute);state.putParcelable("shared_intent",sharedIntent);state.putString("entries",new org.json.JSONArray(entryQueue).toString());if(cameraFile!=null)state.putString("camera_file",cameraFile.getAbsolutePath());if(pendingExport!=null)state.putString("pendingExport",pendingExport.getPath());state.putString("pendingExportName",pendingExportName);}
     WebView webViewForTests(){return web;}
     @Override protected void onDestroy(){if(fileCallback!=null){fileCallback.onReceiveValue(null);fileCallback=null;}trustedPage=false;if(web!=null){web.removeJavascriptInterface("DaykeepNative");container.removeView(web);web.destroy();web=null;}executor.shutdown();super.onDestroy();}

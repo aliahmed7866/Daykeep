@@ -26,7 +26,7 @@ from .db import CompletionConflict, Repository, utcnow
 from .domain import (_text, _validate_item, _validate_watch, _validate_settings,
                      _public_document, _calendar_escape, _fold_line)
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 MAX_UPLOAD = 12 * 1024 * 1024
 MAX_JSON = 17 * 1024 * 1024
 _lock = threading.RLock()
