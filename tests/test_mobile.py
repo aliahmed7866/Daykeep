@@ -179,7 +179,7 @@ print('portable')
         state = self.call('GET', '/api/state')['body']
         self.assertTrue(state['capabilities']['native'])
         self.assertTrue(state['capabilities']['background'])
-        self.assertEqual(state['capabilities']['version'], '1.3.0')
+        self.assertEqual(state['capabilities']['version'], '1.4.0')
         self.assertFalse(self.repo.has_password())
 
     def test_crud_recurring_deadline_and_history(self):
