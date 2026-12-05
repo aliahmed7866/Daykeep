@@ -152,7 +152,7 @@ function projectedPayments(){
 function notificationPrompt(){
   if (!nativeApp() || window.DaykeepGetNativeStatus?.().notifications_enabled !== false) return '';
   if (!dueItems().length && !state.data.watches.some(watch => watch.enabled)) return '';
-  return `<section class="action-strip"><div>${icon('bell')}<strong>Phone alerts are off</strong><p>Enable notifications for your saved deadlines and matching watches.</p></div><button class="btn secondary small" data-action="native-notifications">Enable alerts</button></section>`;
+  return `<section class="notification-nudge">${icon('bell')}<div><strong>A little nudge, when you need it</strong><p>Phone alerts are off.</p></div><button class="btn secondary small" data-action="native-notifications">Enable alerts</button></section>`;
 }
 function renderToday(){
   const due = dueItems();
