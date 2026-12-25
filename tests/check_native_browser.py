@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as data:
    browser=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'),args=['--no-sandbox','--disable-dev-shm-usage'])
    page=browser.new_page(viewport={'width':432,'height':768},device_scale_factor=2.5);errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
    page.expose_function('dispatchToPython',lambda method,path,body:mobile.dispatch(method,path,body))
-   page.add_init_script('''window.DaykeepNative={request:(id,m,p,b)=>window.dispatchToPython(m,p,b).then(v=>window.DaykeepNativeResult(id,v)),nativeStatus:()=>JSON.stringify({notifications_enabled:false,version:'1.4.0'}),exportFile:p=>window.lastExport=p,requestNotifications(){},openExternal(){}};''')
+   page.add_init_script('''window.DaykeepNative={request:(id,m,p,b)=>window.dispatchToPython(m,p,b).then(v=>window.DaykeepNativeResult(id,v)),nativeStatus:()=>JSON.stringify({notifications_enabled:false,version:'1.5.0'}),exportFile:p=>window.lastExport=p,requestNotifications(){},openExternal(){}};''')
    page.goto(f'http://127.0.0.1:{server.server_port}/static/index.html')
    expect(page.locator('[data-action=add-item]').first).to_be_visible();page.locator('[data-action=add-item]').first.click()
    page.locator('[name=title]').fill('Return the sample headphones');page.get_by_role('button',name='Tomorrow',exact=True).click();page.get_by_role('button',name='Save reminder',exact=True).click()

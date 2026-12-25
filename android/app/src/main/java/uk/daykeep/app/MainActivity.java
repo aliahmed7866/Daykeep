@@ -68,13 +68,13 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         container = new LinearLayout(this); container.setOrientation(LinearLayout.VERTICAL);
-        container.setBackgroundColor(Color.rgb(243,246,247));
+        container.setBackgroundColor(Color.rgb(246,247,242));
         container.setOnApplyWindowInsetsListener((view,insets)->{
             view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
             return insets.consumeSystemWindowInsets();
         });
-        message = new TextView(this); message.setText("Daykeep\nOpening your private space…");
-        message.setTextSize(20); message.setTextColor(Color.rgb(16,44,50)); message.setPadding(28,44,28,28);
+        message = new TextView(this); message.setText(R.string.app_name);
+        container.setGravity(android.view.Gravity.CENTER); message.setGravity(android.view.Gravity.CENTER); message.setTextSize(20); message.setTextColor(Color.rgb(16,44,50)); message.setPadding(28,44,28,28);
         progress = new ProgressBar(this);
         container.addView(message); container.addView(progress);
         setContentView(container);
@@ -116,7 +116,7 @@ public final class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(true);
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
         android.webkit.CookieManager.getInstance().setAcceptCookie(false);
-        web.setBackgroundColor(Color.rgb(243,246,247));
+        web.setBackgroundColor(Color.rgb(246,247,242));
         web.addJavascriptInterface(new Bridge(), "DaykeepNative");
         web.setWebViewClient(new WebViewClient(){
             @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){
@@ -153,7 +153,7 @@ public final class MainActivity extends Activity {
             @Override public void onReceivedSslError(WebView view,android.webkit.SslErrorHandler handler,android.net.http.SslError error){ handler.cancel(); }
             @Override public boolean onRenderProcessGone(WebView view,android.webkit.RenderProcessGoneDetail detail){
                 trustedPage=false; container.removeView(view); view.destroy(); web=null;
-                message.setText("Android closed Daykeep’s display. Tap here to reopen it; your saved records are safe."); message.setVisibility(View.VISIBLE); message.setOnClickListener(v->openInterface()); return true;
+                message.setText(R.string.reopen_display); message.setVisibility(View.VISIBLE); message.setOnClickListener(v->openInterface()); return true;
             }
         });
         web.setWebChromeClient(new WebChromeClient(){
@@ -186,11 +186,15 @@ public final class MainActivity extends Activity {
                 try {
                     String result = RuntimeBridge.get(MainActivity.this).call("dispatch",method,path,body).toString();
                     callback(id,result);
-                    if ("POST".equals(method) && path.endsWith("/snooze")) {
+                    if ("POST".equals(method) && (path.endsWith("/snooze") || path.endsWith("/undo") || path.endsWith("/complete"))) {
                         JSONObject response = new JSONObject(result);
                         if (response.getInt("status") == 200) {
                             JSONObject item = response.getJSONObject("body");
-                            DaykeepApp.scheduleFollowup(MainActivity.this,item.getString("id"),item.getString("snoozed_until"));
+                            if (path.endsWith("/complete")) {
+                                DaykeepApp.clearAlerts(MainActivity.this,item.getString("id"));
+                            } else if (item.has("snoozed_until")) {
+                                DaykeepApp.scheduleFollowup(MainActivity.this,item.getString("id"),item.getString("snoozed_until"));
+                            }
                         }
                     }
                 } catch (Exception error) { callback(id,errorResult("Could not finish this action. Open the record to check its current details.")); }

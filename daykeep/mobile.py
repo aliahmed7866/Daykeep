@@ -22,11 +22,11 @@ import time
 from urllib.parse import urlsplit
 import uuid
 
+from . import __version__ as VERSION
 from .db import CompletionConflict, Repository, utcnow
 from .domain import (_text, _validate_item, _validate_watch, _validate_settings,
                      _public_document, _calendar_escape, _fold_line)
 
-VERSION = "1.4.0"
 MAX_UPLOAD = 12 * 1024 * 1024
 MAX_JSON = 17 * 1024 * 1024
 _lock = threading.RLock()
@@ -245,9 +245,10 @@ def _dispatch(method, path, payload):
             return repo.save("items", item), 201
     if len(parts) >= 3 and parts[:2] == ["api", "items"]:
         identifier = parts[2]
-        if len(parts) == 4 and parts[3] in {"snooze", "complete"} and method == "POST":
+        if len(parts) == 4 and parts[3] in {"snooze", "complete", "undo"} and method == "POST":
             try:
-                action = repo.snooze_item if parts[3] == "snooze" else repo.complete_item
+                action = {"snooze": repo.snooze_item, "complete": repo.complete_item,
+                          "undo": repo.undo_completion}[parts[3]]
                 return action(identifier, payload), 200
             except KeyError:
                 raise ApiError(404, "That reminder was not found.") from None

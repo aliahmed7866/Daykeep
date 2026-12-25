@@ -31,6 +31,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from . import __version__
 from .db import CompletionConflict, Repository, DEFAULT_SETTINGS, utcnow
 from .domain import (
     _boolean, _calendar_escape, _currency, _date, _fold_line, _password_hash, _password_matches, _public_document, _public_url, _text, _validate_item, _validate_settings, _validate_watch,
@@ -183,7 +184,7 @@ def create_app(data_dir=None, start_worker=True):
         if thread:
             thread.join(timeout=2)
 
-    app = FastAPI(title="Daykeep", version="0.1.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Daykeep", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.repo = repo
     app.add_middleware(RequestLimitMiddleware)
 
@@ -281,7 +282,7 @@ def create_app(data_dir=None, start_worker=True):
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "version": "0.1.0"}
+        return {"status": "ok", "version": __version__}
 
     @app.get("/api/session")
     def session(request: Request):
@@ -347,7 +348,7 @@ def create_app(data_dir=None, start_worker=True):
                 "watches": repo.list("watches"), "notifications": repo.list("notifications"), "capabilities": {
                     "pdf": bool(importlib.util.find_spec("pypdf") or shutil.which("pdftotext")),
                     "ocr": bool(shutil.which("tesseract")), "email": True,
-                    "background": start_worker, "notifications": "in-app", "version": "0.1.0",
+                    "background": start_worker, "notifications": "in-app", "version": __version__,
                     "worker_last_run": worker_status["last_run"], "worker_error": worker_status["error"]}}
 
     @app.get("/api/items")
@@ -389,6 +390,15 @@ def create_app(data_dir=None, start_worker=True):
     def complete_item(identifier: str, payload: dict | None = None, _=Depends(authenticated)):
         try:
             return repo.complete_item(identifier, payload or {})
+        except KeyError:
+            raise HTTPException(404, "That reminder was not found.") from None
+        except CompletionConflict as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @app.post("/api/items/{identifier}/undo")
+    def undo_completion(identifier: str, payload: dict, _=Depends(authenticated)):
+        try:
+            return repo.undo_completion(identifier, payload)
         except KeyError:
             raise HTTPException(404, "That reminder was not found.") from None
         except CompletionConflict as exc:

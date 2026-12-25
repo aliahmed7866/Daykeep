@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name" translatable="false">Daykeep</string>
+    <string name="reopen_display">Tap to reopen Daykeep. Your saved records are safe.</string>
+</resources>

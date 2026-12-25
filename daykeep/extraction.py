@@ -6,7 +6,7 @@ reason to create a confirmed deadline automatically.
 from __future__ import annotations
 
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from email import policy
 from email.parser import BytesParser
 from html.parser import HTMLParser
@@ -193,8 +193,8 @@ _DATE_PATTERN = re.compile(
     r'May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{4})\b',
     re.I,
 )
-_DEADLINE = re.compile(r'\b(?:payment\s+due|due\s+(?:date|on|by)|renew(?:s|al)?(?:\s+(?:date|on|by))?|'
-                       r'expir(?:es|y|ation)(?:\s+(?:date|on))?|return\s+(?:by|before)|deadline)\b', re.I)
+_DEADLINE = re.compile(r'\b(?:payment\s+due|due(?:\s+(?:date|on|by))?|renew(?:s|al)?(?:\s+(?:date|on|by))?|'
+                       r'expir(?:es|y|ation)(?:\s+(?:date|on))?|return\s+(?:by|before)|warranty ends|deadline)\b', re.I)
 
 
 def _parse_date(value):
@@ -205,6 +205,22 @@ def _parse_date(value):
         except ValueError:
             pass
     return None
+
+
+def _receipt_total(value):
+    """Accept clear cents and grouped amounts, never silently remove a decimal comma."""
+    if re.fullmatch(r'[0-9]+(?:[.,][0-9]{1,2})?', value):
+        normalized = value.replace(',', '.')
+    elif re.fullmatch(r'[0-9]{1,3}(?:,[0-9]{3})+\.[0-9]{1,2}', value):
+        normalized = value.replace(',', '')
+    elif re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{3})+,[0-9]{1,2}', value):
+        normalized = value.replace('.', '').replace(',', '.')
+    else:
+        return None
+    if len(normalized) > 14:
+        return None
+    amount = Decimal(normalized)
+    return int(amount * 100) if amount <= Decimal('100000000') else None
 
 
 def suggest_fields(text, filename):
@@ -231,16 +247,11 @@ def suggest_fields(text, filename):
             if date_value:
                 dates.add(date_value)
     totals = set()
-    for match in re.finditer(r'\b(?:grand total|amount due|total due|total|amount payable)\b\s*:?\s*'
-                             r'(GBP|EUR|USD|£|€|\$)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\b', compact, re.I):
+    for match in re.finditer(r'\b(?:grand total|amount due|total due|total|amount payable|balance due)\b\s*:?\s*'
+                             r'(GBP|EUR|USD|CAD|AUD|AED|PKR|£|€|\$)\s*([0-9]+(?:[.,][0-9]+)*)(?![0-9A-Za-z]|[.,][0-9]|\s+[0-9]{3}\b)', compact, re.I):
         marker, value = match.groups()
         currency = {'£': 'GBP', '€': 'EUR', '$': 'USD'}.get(marker, marker.upper())
-        try:
-            amount = Decimal(value.replace(',', ''))
-            if 0 <= amount <= Decimal('100000000'):
-                totals.add((currency, int(amount * 100)))
-        except InvalidOperation:
-            pass
+        totals.add((currency, _receipt_total(value)))
     currency, amount = next(iter(totals)) if len(totals) == 1 else ('GBP', None)
     title = Path(filename).stem.replace('_', ' ').replace('-', ' ').strip()[:160] or 'Uploaded document'
     subject = re.search(r'^Subject:\s*(.+)$', compact, re.M)

@@ -41,6 +41,45 @@ class MobileTests(unittest.TestCase):
         self.assertEqual(result['status'], 201, result)
         return result['body']
 
+    def test_undo_preserves_month_end_and_does_not_erase_a_later_payment(self):
+        item = self.item(recurrence='monthly')
+        path = '/api/items/' + item['id']
+        def record():
+            return self.call('POST', path + '/complete')['body']['last_completion_id']
+        first, second = record(), record()
+        self.assertEqual(self.call('POST', path + '/undo', {'completion_id': first})['status'], 409)
+        result = self.call('POST', path + '/undo', {'completion_id': second})
+        self.assertEqual(result['body']['due_date'], '2027-02-28')
+        self.assertEqual(result['body']['anchor_day'], 31)
+        self.assertEqual([event['id'] for event in self.repo.list('history')], [first])
+        self.assertEqual(self.call('POST', path + '/undo', {'completion_id': second})['status'], 409)
+        self.assertEqual(self.call('POST', path + '/complete')['body']['due_date'], '2027-03-31')
+
+    def test_undo_cannot_cross_records_or_undo_an_edit(self):
+        item = self.item()
+        path = '/api/items/' + item['id']
+        other = '/api/items/' + self.item()['id']
+        event = self.call('POST', path + '/complete')['body']['last_completion_id']
+        self.assertEqual(self.call('POST', other + '/undo', {'completion_id': event})['status'], 409)
+        self.call('PATCH', path, {'title': 'Already reviewed'})
+        self.assertEqual(self.call('POST', path + '/undo', {'completion_id': event})['status'], 409)
+        self.assertEqual(self.repo.get('items', item['id'])['title'], 'Already reviewed')
+        self.assertEqual(len(self.repo.list('history')), 1)
+
+    def test_undo_restores_snoozed_reminder_and_link_after_reload(self):
+        doc = self.upload()
+        item = self.item(kind='task', document_id=doc['id'])
+        path = '/api/items/' + item['id']
+        snooze = self.call('POST', path + '/snooze', {'preset': 'hour', 'expected_due_date': item['due_date']})['body']
+        event = self.call('POST', path + '/complete')['body']['last_completion_id']
+        mobile.initialize(str(self.directory))
+        result = self.call('POST', path + '/undo', {'completion_id': event})['body']
+        self.assertEqual(result['status'], 'active')
+        self.assertEqual(result['document_id'], doc['id'])
+        self.assertEqual(result['snoozed_until'], snooze['snoozed_until'])
+        self.assertNotIn('last_completion_id', result)
+        self.assertEqual(self.repo.list('history'), [])
+
     def test_retry_cannot_pay_two_occurrences(self):
         identifier = self.item(recurrence='monthly')['id']
         url = '/api/items/' + identifier + '/complete'
@@ -179,7 +218,7 @@ print('portable')
         state = self.call('GET', '/api/state')['body']
         self.assertTrue(state['capabilities']['native'])
         self.assertTrue(state['capabilities']['background'])
-        self.assertEqual(state['capabilities']['version'], '1.4.0')
+        self.assertEqual(state['capabilities']['version'], '1.5.0')
         self.assertFalse(self.repo.has_password())
 
     def test_crud_recurring_deadline_and_history(self):
