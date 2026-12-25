@@ -11,6 +11,8 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -41,8 +43,17 @@ public class PlayScreenTest {
     private void screen(ActivityScenario<MainActivity> scene,String name) throws Exception {
         assertEquals("true",evaluate(scene,"document.documentElement.scrollWidth<=window.innerWidth+1"));
         if (!"true".equals(InstrumentationRegistry.getArguments().getString("captureStore")))return;
+        // The DOM may be ready while Android is still presenting the previous WebView frame.
+        awaitUi(scene,"document.visibilityState==='visible' && document.fonts.status==='loaded'");
+        CountDownLatch painted=new CountDownLatch(1);
+        scene.onActivity(activity -> activity.webViewForTests().postVisualStateCallback(1L,
+                new android.webkit.WebView.VisualStateCallback(){
+                    @Override public void onComplete(long requestId){painted.countDown();}
+                }));
+        assertTrue("WebView paint timed out",painted.await(15,TimeUnit.SECONDS));
         device.waitForIdleSync();
-        Thread.sleep(700);
+        // Leave enough time for the bottom sheet and system window animations on CI.
+        Thread.sleep(name.startsWith("01-")?4000:2300);
         Bitmap bitmap=device.getUiAutomation().takeScreenshot();
         assertNotNull(bitmap);
         assertEquals(1080,bitmap.getWidth());
@@ -71,6 +82,8 @@ public class PlayScreenTest {
                 screen(scene,"02-return");
                 evaluate(scene,"document.querySelector('dialog [data-action=review-document]').click()");
                 awaitUi(scene,"document.querySelector('.receipt-facts')?.innerText.includes('48.50')===true");
+                assertEquals("1",evaluate(scene,"document.querySelectorAll('dialog .receipt-facts small').length"));
+                assertEquals("0",evaluate(scene,"document.querySelectorAll('dialog .document-detail-meta').length"));
                 screen(scene,"03-receipt");
                 evaluate(scene,"window.DaykeepNativeBack();document.querySelector('[data-view=money]').click()");
                 awaitUi(scene,"document.querySelector('main').innerText.includes('Home broadband')");

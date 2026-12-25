@@ -1,5 +1,5 @@
 /* Shell-only cache. Private API responses and files never enter Cache Storage. */
-const CACHE = 'daykeep-shell-v5';
+const CACHE = 'daykeep-shell-v6';
 const ASSETS = ['/static/hills.svg','/static/native.js','/static/daykeep.css','/static/styles.css','/static/app.js','/static/icon.svg','/manifest.webmanifest'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)));

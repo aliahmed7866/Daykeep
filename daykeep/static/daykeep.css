@@ -223,3 +223,10 @@ dialog{border-radius:23px;overscroll-behavior:contain}
  .form-actions .btn{flex:1 1 auto}
 }
 @media(max-width:360px){form[data-form=item]>.form-grid{grid-template-columns:1fr}}
+
+.receipt-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.receipt-actions>.btn{min-width:0;line-height:1.3;white-space:normal}
+.receipt-actions>.btn:only-child,.receipt-files>:nth-child(3),.receipt-choices>:first-child{grid-column:1/-1}
+.receipt-choices{padding-top:14px;border-top:1px solid var(--line)}
+.receipt-facts small{display:block;line-height:1.45}
+@media(max-width:340px){.receipt-actions{grid-template-columns:1fr}}

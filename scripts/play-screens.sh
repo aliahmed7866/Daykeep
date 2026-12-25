@@ -4,7 +4,12 @@ set -euo pipefail
 test "${GITHUB_ACTIONS:-}" = true
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 adb shell wm size 1080x1920
-adb shell wm density 400
+adb shell wm density 360
+# Hide unrelated emulator notifications without editing the captured app UI.
+adb shell settings put global sysui_demo_allowed 1
+adb shell am broadcast -a com.android.systemui.demo -e command enter
+adb shell am broadcast -a com.android.systemui.demo -e command notifications -e visible false
+adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 0941
 adb shell settings put global heads_up_notifications_enabled 0
 adb shell settings put secure show_ime_with_hard_keyboard 0
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
