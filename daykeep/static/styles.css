@@ -95,3 +95,12 @@
 .followup{margin-top:1rem;padding:1rem;border:1px solid var(--line);border-radius:12px}.followup strong{display:block;margin-bottom:.65rem}
 .import-results{list-style:none;margin:0;padding:0}.import-results li{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.75rem 0;border-bottom:1px solid var(--line)}
 .import-results li>div{min-width:0;overflow-wrap:anywhere}.import-results small{display:block;margin-top:.2rem}.import-results button{flex-shrink:0}
+
+/* Keep the agenda in focus; optional setup stays quiet and within reach. */
+.notification-nudge{display:flex;align-items:center;gap:12px;padding:14px 16px;margin-bottom:18px;border:1px solid #d7e5df;border-radius:var(--radius);background:#eef6f2;color:#284a40}
+.notification-nudge>.svg-icon{width:21px;height:21px;flex:none;color:#397864}
+.notification-nudge>div{flex:1;min-width:0}.notification-nudge strong{font-size:.88rem;font-weight:650}
+.notification-nudge p{margin:4px 0 0;font-size:.8rem;color:#526b62}.notification-nudge>.btn{flex:none;background:transparent}
+.native-app .header-tools .icon-btn{border-color:transparent;background:transparent}
+@media(max-width:380px){.notification-nudge{flex-wrap:wrap}.notification-nudge>div{flex-basis:calc(100% - 40px)}.notification-nudge>.btn{margin-left:33px}}
+@media(prefers-reduced-motion:no-preference){.btn:active,.capture-button:active{transform:translateY(1px)}}

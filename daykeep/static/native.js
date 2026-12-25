@@ -91,7 +91,11 @@
   // Android Back closes a sheet or returns to Today before leaving the app.
   window.DaykeepNativeBack = () => {
     const openDialog = document.querySelector('dialog[open]');
-    if (openDialog) { openDialog.close(); return true; }
+    if (openDialog) {
+      if (window.DaykeepRequestClose) window.DaykeepRequestClose();
+      else openDialog.close();
+      return true;
+    }
     if (location.hash && location.hash !== '#today') {
       const home = document.querySelector('[data-view="today"]');
       if (home) { home.click(); return true; }

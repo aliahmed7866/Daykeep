@@ -68,16 +68,21 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         container = new LinearLayout(this); container.setOrientation(LinearLayout.VERTICAL);
-        container.setBackgroundColor(Color.rgb(243,246,247));
+        container.setBackgroundColor(Color.rgb(246,247,242));
         container.setOnApplyWindowInsetsListener((view,insets)->{
             view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
             return insets.consumeSystemWindowInsets();
         });
-        message = new TextView(this); message.setText("Daykeep\nOpening your private space…");
-        message.setTextSize(20); message.setTextColor(Color.rgb(16,44,50)); message.setPadding(28,44,28,28);
+        message = new TextView(this); message.setText(R.string.app_name);
+        container.setGravity(android.view.Gravity.CENTER); message.setGravity(android.view.Gravity.CENTER); message.setTextSize(20); message.setTextColor(Color.rgb(16,44,50)); message.setPadding(28,44,28,28);
         progress = new ProgressBar(this);
         container.addView(message); container.addView(progress);
         setContentView(container);
+        container.requestApplyInsets();
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
+        }
         if(saved!=null) {
             String path=saved.getString("pendingExport"); if(path!=null) pendingExport=new File(path);
             pendingExportName=saved.getString("pendingExportName");
@@ -111,7 +116,7 @@ public final class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(true);
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
         android.webkit.CookieManager.getInstance().setAcceptCookie(false);
-        web.setBackgroundColor(Color.rgb(243,246,247));
+        web.setBackgroundColor(Color.rgb(246,247,242));
         web.addJavascriptInterface(new Bridge(), "DaykeepNative");
         web.setWebViewClient(new WebViewClient(){
             @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){
@@ -148,7 +153,7 @@ public final class MainActivity extends Activity {
             @Override public void onReceivedSslError(WebView view,android.webkit.SslErrorHandler handler,android.net.http.SslError error){ handler.cancel(); }
             @Override public boolean onRenderProcessGone(WebView view,android.webkit.RenderProcessGoneDetail detail){
                 trustedPage=false; container.removeView(view); view.destroy(); web=null;
-                message.setText("Android closed Daykeep’s display. Tap here to reopen it; your saved records are safe."); message.setVisibility(View.VISIBLE); message.setOnClickListener(v->openInterface()); return true;
+                message.setText(R.string.reopen_display); message.setVisibility(View.VISIBLE); message.setOnClickListener(v->openInterface()); return true;
             }
         });
         web.setWebChromeClient(new WebChromeClient(){
@@ -181,11 +186,15 @@ public final class MainActivity extends Activity {
                 try {
                     String result = RuntimeBridge.get(MainActivity.this).call("dispatch",method,path,body).toString();
                     callback(id,result);
-                    if ("POST".equals(method) && path.endsWith("/snooze")) {
+                    if ("POST".equals(method) && (path.endsWith("/snooze") || path.endsWith("/undo") || path.endsWith("/complete"))) {
                         JSONObject response = new JSONObject(result);
                         if (response.getInt("status") == 200) {
                             JSONObject item = response.getJSONObject("body");
-                            DaykeepApp.scheduleFollowup(MainActivity.this,item.getString("id"),item.getString("snoozed_until"));
+                            if (path.endsWith("/complete")) {
+                                DaykeepApp.clearAlerts(MainActivity.this,item.getString("id"));
+                            } else if (item.has("snoozed_until")) {
+                                DaykeepApp.scheduleFollowup(MainActivity.this,item.getString("id"),item.getString("snoozed_until"));
+                            }
                         }
                     }
                 } catch (Exception error) { callback(id,errorResult("Could not finish this action. Open the record to check its current details.")); }
@@ -489,7 +498,14 @@ public final class MainActivity extends Activity {
     private void notificationStatusChanged(){try{event(new JSONObject().put("type","notification-settings-changed"));}catch(Exception ignored){}}
     @Override protected void onResume(){super.onResume();notificationStatusChanged();}
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);if(code==NOTIFICATIONS){notificationStatusChanged();DaykeepApp.checkSoon(this);}}
-    @Override public void onBackPressed(){if(web!=null&&trustedPage)web.evaluateJavascript("window.DaykeepNativeBack ? window.DaykeepNativeBack() : false",value->{if(!"true".equals(value))super.onBackPressed();});else super.onBackPressed();}
+    @Override public void onBackPressed(){handleBack();}
+    private void handleBack(){
+        if(isFinishing() || isDestroyed()) return;
+        if(web!=null && trustedPage) web.evaluateJavascript(
+                "window.DaykeepNativeBack ? window.DaykeepNativeBack() : false",
+                value->{if(!"true".equals(value) && !isFinishing() && !isDestroyed()) finish();});
+        else finish();
+    }
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("notification_route",pendingRoute);state.putParcelable("shared_intent",sharedIntent);state.putString("entries",new org.json.JSONArray(entryQueue).toString());if(cameraFile!=null)state.putString("camera_file",cameraFile.getAbsolutePath());if(pendingExport!=null)state.putString("pendingExport",pendingExport.getPath());state.putString("pendingExportName",pendingExportName);}
     WebView webViewForTests(){return web;}
     @Override protected void onDestroy(){if(fileCallback!=null){fileCallback.onReceiveValue(null);fileCallback=null;}trustedPage=false;if(web!=null){web.removeJavascriptInterface("DaykeepNative");container.removeView(web);web.destroy();web=null;}executor.shutdown();super.onDestroy();}

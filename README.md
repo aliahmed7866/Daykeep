@@ -1,20 +1,20 @@
 # Daykeep
 
-Your paperwork, money and opportunities, in one place.
+Scan receipts, set bill reminders and track return dates and warranties.
 
 Daykeep is a private, single-user app combining a document inbox, bill and subscription reminders, return and warranty tracking, and website opportunity monitoring.
 
-The **Android app** bundles everything it needs on your phone: local storage, document scanning, reminders and background page checks. No Termux or separate server is required. Install the signed APK and see [the Android guide](docs/android.md).
+The **Android app** bundles everything it needs on your phone: local storage, document scanning, reminders and background page checks. No Termux or separate server is required. See the [Android guide](docs/android.md) and [1.5.0 Play testing notes](PLAY-TEST-1.5.0.md).
 
 The **desktop/Termux edition** remains available as a local web app. Its setup is below. Android and desktop share the same records and portable backup format; they do not automatically sync.
 
 ## What you can do
 
-- **See what matters today:** one timeline for upcoming bills, renewals, returns, warranties and tasks, with notifications and original documents close at hand.
+- **See what matters today:** tap a day in the seven-day agenda to filter reminders or start a new one on that date. Set repeats, snooze alerts or undo an accidental completion.
 - **Keep documents together:** upload PDF, image, text or exported email files. Extract text locally, review suggested dates and amounts, and create linked records. The same receipt can support a return, warranty and payment.
 - **Track bills and subscriptions:** add recurring payments, mark a payment complete to advance its due date, and import statement CSVs to identify possible subscriptions and price changes. Nothing connects to your bank or cancels a subscription automatically.
 - **Watch opportunities:** monitor public web pages with required/excluded terms and an optional price threshold. Pause checks, inspect the last result and see failures rather than an inaccurate success status.
-- **Remember deadlines:** confirmed records create in-app reminders. Optional ntfy delivery can notify your phone while the app is closed, provided the Daykeep server is running.
+- **Remember deadlines:** confirmed dates create in-app reminders. The Android app schedules phone notifications locally. The desktop edition can use optional ntfy delivery while its server is running.
 - **Bring your email:** optionally connect a dedicated IMAP mailbox or folder using your provider's supported credentials, then forward documents there. Daykeep doesn't create an email address or alter your mailbox forwarding rules.
 - **Take your data with you:** export metadata, download a calendar and make an archive containing original documents. Authentication and integration secrets are excluded from the portable backup.
 

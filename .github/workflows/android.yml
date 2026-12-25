@@ -2,16 +2,20 @@ name: Android
 on:
   push:
     branches: [main]
-    paths: ['android/**', 'daykeep/**', 'tests/**', '.github/workflows/android.yml']
+    paths: ['android/**', 'daykeep/**', 'tests/**', 'scripts/CheckAgenda.java', 'scripts/emulator-checks.sh', 'scripts/play-screens.sh', '.github/workflows/android.yml']
   pull_request:
-    paths: ['android/**', 'daykeep/**', 'tests/**', '.github/workflows/android.yml']
+    paths: ['android/**', 'daykeep/**', 'tests/**', 'scripts/CheckAgenda.java', 'scripts/emulator-checks.sh', 'scripts/play-screens.sh', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 36]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -26,10 +30,10 @@ jobs:
         run: node tests/test_native_frontend.cjs
       - name: Build and lint
         working-directory: android
-        run: ./gradlew --no-daemon assembleDebug lintDebug assembleDebugAndroidTest
+        run: ./gradlew --no-daemon assembleDebug lintDebug assembleDebugAndroidTest assembleRelease
       - uses: actions/upload-artifact@v4
         with:
-          name: Daykeep-development-debug-apk
+          name: Daykeep-development-debug-apk-${{ matrix.api }}
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
       - name: Prepare Android SDK command-line tools
@@ -40,13 +44,21 @@ jobs:
       - name: Allow runner to use KVM
         run: |
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-      - name: Run installed-app tests on Android 15
+      - name: Run installed-app tests on API ${{ matrix.api }}
         uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
         with:
-          api-level: 35
+          api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
-          script: cd android && ./gradlew :app:connectedDebugAndroidTest
+          script: bash scripts/emulator-checks.sh
+      - name: Save Android phone screenshots
+        if: matrix.api == 35
+        uses: actions/upload-artifact@v4
+        with:
+          name: Daykeep-Play-screens
+          path: play-screens/*.jpg
+          if-no-files-found: error
+          retention-days: 14
       - name: Report device results
         if: always()
         shell: python

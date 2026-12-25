@@ -135,6 +135,7 @@ class Repository:
             if not due or due != payload["expected_due_date"] or item.get("status") != "active" or not item.get("confirmed"):
                 raise CompletionConflict("Reopen this reminder to see its current deadline.")
             item["snoozed_until"] = until.astimezone(timezone.utc).isoformat(timespec="seconds")
+            item.pop("last_completion_id", None)
             item["updated_at"] = utcnow()
             con.execute("UPDATE records SET payload=? WHERE collection='items' AND id=?", (json.dumps(item), identifier))
             rows = con.execute("""SELECT n.id, n.payload FROM records n JOIN notification_keys k ON k.notification_id=n.id
@@ -169,12 +170,45 @@ class Repository:
                 item["due_date"] = advance_due_date(due, item["recurrence"], item.get("anchor_day"), item.get("anchor_month"))
             else:
                 item["status"] = "completed"
-            item.pop("snoozed_until", None)
+            snoozed = item.pop("snoozed_until", None)
             item["updated_at"] = utcnow()
             event = {"id": uuid.uuid4().hex, "item_id": identifier, "event": "completed", "due_date": due,
                      "amount_minor": item.get("amount_minor"), "currency": item["currency"], "created_at": item["updated_at"]}
+            if snoozed:
+                event["prior_snooze"] = snoozed
+            item["last_completion_id"] = event["id"]
             con.execute("INSERT INTO records VALUES ('history',?,?)", (event["id"], json.dumps(event)))
             con.execute("UPDATE records SET payload=? WHERE collection='items' AND id=?", (json.dumps(item), identifier))
+        return item
+
+    def undo_completion(self, identifier, payload):
+        """Undo only the particular completion the user saw, without rewinding later edits."""
+        from .finance import advance_due_date
+        if set(payload) != {"completion_id"} or not isinstance(payload["completion_id"], str) or not payload["completion_id"]:
+            raise ValueError("Choose the completion to undo.")
+        event_id = payload["completion_id"]
+        with self.lock, self.connection() as con:
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute("SELECT payload FROM records WHERE collection='items' AND id=?", (identifier,)).fetchone()
+            if not row:
+                raise KeyError(identifier)
+            item = json.loads(row[0])
+            history = con.execute("SELECT payload FROM records WHERE collection='history' AND id=?", (event_id,)).fetchone()
+            event = json.loads(history[0]) if history else {}
+            if (item.get("last_completion_id") != event_id or event.get("item_id") != identifier
+                    or event.get("event") != "completed"):
+                raise CompletionConflict("This record has changed. Open it to check the latest details.")
+            due = event.get("due_date")
+            repeated = item.get("recurrence", "none") != "none"
+            expected = advance_due_date(due, item["recurrence"], item.get("anchor_day"), item.get("anchor_month")) if repeated else due
+            if item.get("due_date") != expected or item["status"] != ("active" if repeated else "completed"):
+                raise CompletionConflict("The due date or status has changed.")
+            item.update(due_date=due, status="active", updated_at=utcnow())
+            item.pop("last_completion_id")
+            if event.get("prior_snooze"):
+                item["snoozed_until"] = event["prior_snooze"]
+            con.execute("UPDATE records SET payload=? WHERE collection='items' AND id=?", (json.dumps(item), identifier))
+            con.execute("DELETE FROM records WHERE collection='history' AND id=?", (event_id,))
         return item
 
     def agenda_state(self):

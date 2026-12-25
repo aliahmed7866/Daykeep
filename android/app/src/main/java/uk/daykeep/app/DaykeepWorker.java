@@ -113,11 +113,9 @@ public final class DaykeepWorker extends Worker {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(
                 context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false;
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationManager manager = context.getSystemService(NotificationManager.class);
-            NotificationChannel channel = manager == null ? null : manager.getNotificationChannel(DaykeepApp.CHANNEL_ID);
-            if (channel == null || channel.getImportance() == NotificationManager.IMPORTANCE_NONE) return false;
-        }
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        NotificationChannel channel = manager == null ? null : manager.getNotificationChannel(DaykeepApp.CHANNEL_ID);
+        if (channel == null || channel.getImportance() == NotificationManager.IMPORTANCE_NONE) return false;
         return true;
     }
 

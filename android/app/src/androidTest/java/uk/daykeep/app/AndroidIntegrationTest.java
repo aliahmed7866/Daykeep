@@ -53,7 +53,7 @@ public class AndroidIntegrationTest {
         finally{file.delete();}
     }
 
-    private static String evaluate(ActivityScenario<MainActivity> scenario, String js) throws Exception {
+    static String evaluate(ActivityScenario<MainActivity> scenario, String js) throws Exception {
         CountDownLatch ready = new CountDownLatch(1);
         AtomicReference<String> result = new AtomicReference<>("");
         scenario.onActivity(activity -> {
@@ -65,7 +65,7 @@ public class AndroidIntegrationTest {
         return result.get();
     }
 
-    private static void awaitUi(ActivityScenario<MainActivity> scenario, String condition) throws Exception {
+    static void awaitUi(ActivityScenario<MainActivity> scenario, String condition) throws Exception {
         long deadline = android.os.SystemClock.elapsedRealtime() + 60000;
         do {
             if ("true".equals(evaluate(scenario, condition))) return;
@@ -74,12 +74,25 @@ public class AndroidIntegrationTest {
         fail("Daykeep screen did not satisfy " + condition + ": " + evaluate(scenario, "document.body.innerText"));
     }
 
+    static void awaitFrame(ActivityScenario<MainActivity> scenario) throws Exception {
+        // A JS result is not evidence that the Android window has drawn the new state.
+        evaluate(scenario, "window.daykeepTestPainted=false;requestAnimationFrame(()=>requestAnimationFrame(()=>window.daykeepTestPainted=true))");
+        awaitUi(scenario, "document.visibilityState==='visible' && window.daykeepTestPainted===true");
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+    }
+
     @Test public void bundledInterfaceLoadsAndNativeBridgeRenders() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             awaitUi(scenario, "document.body.innerText.includes('Your agenda')");
+            awaitFrame(scenario);
             assertTrue(evaluate(scenario, "document.body.innerText").contains("Daykeep"));
             evaluate(scenario, "document.querySelector('[data-action=add-item]').click()");
             awaitUi(scenario, "document.querySelector('dialog[open] form[data-form=quick]') !== null");
+            awaitFrame(scenario);
+            // Return focus to Today before destroying the window with an active input method.
+            scenario.onActivity(MainActivity::onBackPressed);
+            awaitUi(scenario, "!document.querySelector('dialog[open]') && document.body.innerText.includes('Your agenda')");
+            awaitFrame(scenario);
         }
     }
 
@@ -313,4 +326,44 @@ public class AndroidIntegrationTest {
         } finally {bridge.call("dispatch","DELETE","/api/items/"+id,"{}");}
     }
 
+
+    @Test public void dayFilterSetsDateAndUndoRestoresRepeatingReminder() throws Exception {
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        RuntimeBridge bridge=RuntimeBridge.get(context);
+        String title="Check weekly delivery";
+        try (ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)) {
+            awaitUi(scenario, "document.querySelectorAll('.week-day').length===7");
+            evaluate(scenario,"document.querySelectorAll('.week-day')[2].click();document.querySelector('[data-action=add-item]').click()");
+            awaitUi(scenario,"document.querySelector('dialog [name=due_date]')?.value===document.querySelector('.week-day[aria-pressed=true]')?.dataset.day");
+            evaluate(scenario,"document.querySelector('dialog [name=title]').value='Check weekly delivery';document.querySelector('dialog select[name=recurrence]').value='weekly';window.DaykeepNativeBack()");
+            awaitUi(scenario,"!!document.querySelector('.discard-prompt')");
+            evaluate(scenario,"document.querySelector('[data-action=keep-draft]').click();document.querySelector('dialog button[type=submit]').click()");
+            awaitUi(scenario,"document.querySelector('main').innerText.includes('Check weekly delivery')");
+            evaluate(scenario,"document.querySelector('[data-action=dismiss-alert-offer]')?.click();document.querySelector('[aria-label=\"Mark complete: Check weekly delivery\"]').click()");
+            awaitUi(scenario,"!!document.querySelector('#toast-region [data-action=undo]') && !document.querySelector('main').innerText.includes('Check weekly delivery')");
+            evaluate(scenario,"document.querySelector('#toast-region [data-action=undo]').click()");
+            awaitUi(scenario,"!!document.querySelector('[aria-label=\"Check weekly delivery\"]')");
+            assertEquals("true",evaluate(scenario,"document.documentElement.scrollWidth<=innerWidth+1"));
+        } finally {
+            org.json.JSONArray items=new JSONObject(bridge.call("dispatch","GET","/api/items","{}").toString()).getJSONObject("body").getJSONArray("items");
+            for(int i=0;i<items.length();i++){
+                JSONObject item=items.getJSONObject(i);
+                if(title.equals(item.getString("title")))bridge.call("dispatch","DELETE","/api/items/"+item.getString("id"),"{}");
+            }
+        }
+    }
+
+    @Test public void reviewRecognisesDecimalCommaAndSetsReturnDeadline() throws Exception {
+        RuntimeBridge bridge=RuntimeBridge.get(InstrumentationRegistry.getInstrumentation().getTargetContext());
+        String receipt="Retailer: Harbour Books\nTotal EUR 12,99\nReturn by 2029-05-06";
+        JSONObject input=new JSONObject().put("filename","Books.txt").put("content_base64", android.util.Base64.encodeToString(receipt.getBytes(java.nio.charset.StandardCharsets.UTF_8),android.util.Base64.NO_WRAP));
+        String id=new JSONObject(bridge.call("dispatch","POST","/api/documents",input.toString()).toString()).getJSONObject("body").getString("id");
+        try (ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)) {
+            awaitUi(scenario,"!!document.querySelector('[data-action=review-queue]')");
+            evaluate(scenario,"document.querySelector('[data-action=review-queue]').click();document.querySelector('[data-action=review-document][data-id=\""+id+"\"]').click()");
+            awaitUi(scenario,"document.querySelector('.receipt-facts')?.innerText.includes('12.99')===true");
+            evaluate(scenario,"document.querySelector('[data-kind=return]').click()");
+            awaitUi(scenario,"document.querySelector('#field-due_date')?.value==='2029-05-06' && document.querySelector('#field-amount').value==='12.99' && !document.querySelector('input[name=confirmed]').checked");
+        } finally {bridge.call("dispatch","DELETE","/api/documents/"+id,"{}");}
+    }
 }

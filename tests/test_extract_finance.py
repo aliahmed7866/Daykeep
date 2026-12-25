@@ -10,6 +10,29 @@ from daykeep.extraction import extract_document, suggest_fields, _scanned_pdf_te
 from daykeep.finance import advance_due_date, import_transactions, payment_schedule
 
 
+class ReceiptReviewTests(unittest.TestCase):
+    def test_decimal_comma_and_grouped_totals(self):
+        for text, currency, amount in [
+            ('Total €12,99', 'EUR', 1299), ('Grand total EUR 1.234,56', 'EUR', 123456),
+            ('Amount due GBP 1,234.56', 'GBP', 123456), ('Balance due CAD 12.90', 'CAD', 1290),
+            ('Total: £0.00', 'GBP', 0), ('Total AED 80', 'AED', 8000),
+        ]:
+            with self.subTest(text=text):
+                result = suggest_fields(text, 'receipt.txt')
+                self.assertEqual((result['currency'], result['amount_minor']), (currency, amount))
+
+    def test_ambiguous_and_malformed_amounts_are_not_pre_filled(self):
+        for text in ('Total €1.234', 'Total £1,234', 'Total GBP 19.9999',
+                     'Total €1 234,50', 'Total GBP 4,5,6', 'Total £10.99 and Total £11.99'):
+            with self.subTest(text=text):
+                self.assertIsNone(suggest_fields(text, 'receipt.txt')['amount_minor'])
+
+    def test_warranty_date_and_ambiguous_deadlines(self):
+        receipt = 'Purchased: 2025-03-04\nWarranty ends: 4 March 2027'
+        self.assertEqual(suggest_fields(receipt, 'w.txt')['due_date'], '2027-03-04')
+        self.assertIsNone(suggest_fields(receipt+'\nDue 2026-12-28', 'w.txt')['due_date'])
+
+
 class PaymentScheduleTests(unittest.TestCase):
     def test_counts_every_repeat_and_handles_month_end(self):
         common = {'kind':'bill','status':'active','confirmed':True}

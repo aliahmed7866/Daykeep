@@ -91,6 +91,16 @@ class ApiTests(unittest.TestCase):
             self.addCleanup(remote.close)
             self.assertEqual(remote.post('/api/setup', json={'password': 'remote-secret'}).status_code, 403)
 
+    def test_undo_one_off_payment_needs_csrf_and_is_atomic(self):
+        item = self.create_item(amount_minor=900)
+        path = '/api/items/' + item['id']
+        completed = self.post(path + '/complete').json()
+        payload = {'completion_id': completed['last_completion_id']}
+        self.assertEqual(self.client.post(path + '/undo', json=payload).status_code, 403)
+        self.assertEqual(self.post(path + '/undo', payload).json()['status'], 'active')
+        self.assertEqual(self.post(path + '/undo', payload).status_code, 409)
+        self.assertEqual(self.app.state.repo.list('history'), [])
+
     def test_monthly_recurrence_preserves_end_of_month_anchor(self):
         item = self.create_item(recurrence='monthly', amount_minor=2900)
         first = self.post(f"/api/items/{item['id']}/complete").json()

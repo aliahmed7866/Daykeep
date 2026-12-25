@@ -4,7 +4,6 @@ import android.app.Application;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
-import android.os.Build;
 
 import androidx.work.BackoffPolicy;
 import androidx.work.ExistingPeriodicWorkPolicy;
@@ -35,16 +34,14 @@ public final class DaykeepApp extends Application {
     }
 
     public static void ensureNotificationChannel(Context context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationManager manager = context.getSystemService(NotificationManager.class);
-            if (manager != null) {
-                NotificationChannel channel = new NotificationChannel(
-                        CHANNEL_ID, "Reminders and opportunities", NotificationManager.IMPORTANCE_DEFAULT);
-                channel.setDescription("Bills, return deadlines, renewals and matching watched pages.");
-                channel.enableVibration(true);
-                channel.setShowBadge(true);
-                manager.createNotificationChannel(channel);
-            }
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager != null) {
+            NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_ID, "Reminders and opportunities", NotificationManager.IMPORTANCE_DEFAULT);
+            channel.setDescription("Bills, return deadlines, renewals and matching watched pages.");
+            channel.enableVibration(true);
+            channel.setShowBadge(true);
+            manager.createNotificationChannel(channel);
         }
     }
 
@@ -60,7 +57,7 @@ public final class DaykeepApp extends Application {
                 PERIODIC_WORK, ExistingPeriodicWorkPolicy.KEEP, request);
     }
 
-    public static void scheduleFollowup(Context context, String itemId, String until) {
+    public static void clearAlerts(Context context, String itemId) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager != null) {
             for (android.service.notification.StatusBarNotification notice : manager.getActiveNotifications()) {
@@ -68,6 +65,10 @@ public final class DaykeepApp extends Application {
                     manager.cancel(notice.getTag(),notice.getId());
             }
         }
+    }
+
+    public static void scheduleFollowup(Context context, String itemId, String until) {
+        clearAlerts(context, itemId);
         long delay = Math.max(0, java.time.Instant.parse(until).toEpochMilli() - System.currentTimeMillis());
         OneTimeWorkRequest work = new OneTimeWorkRequest.Builder(DaykeepWorker.class)
                 .setInitialDelay(delay, TimeUnit.MILLISECONDS).build();
