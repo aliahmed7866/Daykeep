@@ -74,12 +74,25 @@ public class AndroidIntegrationTest {
         fail("Daykeep screen did not satisfy " + condition + ": " + evaluate(scenario, "document.body.innerText"));
     }
 
+    static void awaitFrame(ActivityScenario<MainActivity> scenario) throws Exception {
+        // A JS result is not evidence that the Android window has drawn the new state.
+        evaluate(scenario, "window.daykeepTestPainted=false;requestAnimationFrame(()=>requestAnimationFrame(()=>window.daykeepTestPainted=true))");
+        awaitUi(scenario, "document.visibilityState==='visible' && window.daykeepTestPainted===true");
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+    }
+
     @Test public void bundledInterfaceLoadsAndNativeBridgeRenders() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             awaitUi(scenario, "document.body.innerText.includes('Your agenda')");
+            awaitFrame(scenario);
             assertTrue(evaluate(scenario, "document.body.innerText").contains("Daykeep"));
             evaluate(scenario, "document.querySelector('[data-action=add-item]').click()");
             awaitUi(scenario, "document.querySelector('dialog[open] form[data-form=quick]') !== null");
+            awaitFrame(scenario);
+            // Return focus to Today before destroying the window with an active input method.
+            scenario.onActivity(MainActivity::onBackPressed);
+            awaitUi(scenario, "!document.querySelector('dialog[open]') && document.body.innerText.includes('Your agenda')");
+            awaitFrame(scenario);
         }
     }
 

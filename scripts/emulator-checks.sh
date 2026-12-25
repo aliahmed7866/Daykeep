@@ -61,7 +61,8 @@ if adb logcat -b events -d | grep -E "am_(anr|crash).*uk[.]daykeep[.]app"; then
   exit 1
 fi
 adb uninstall "$package"
-android/gradlew -p android :app:connectedDebugAndroidTest
+adb shell settings put secure show_ime_with_hard_keyboard 0
+android/gradlew -p android --max-workers=2 :app:connectedDebugAndroidTest
 if [ "$api" = 35 ]; then
   bash scripts/play-screens.sh
 fi

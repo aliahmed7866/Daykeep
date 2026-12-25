@@ -58,6 +58,7 @@ public class PlayScreenTest {
         if (!"true".equals(InstrumentationRegistry.getArguments().getString("captureStore")))return;
         // The DOM may be ready while Android is still presenting the previous WebView frame.
         awaitUi(scene,"document.visibilityState==='visible' && document.fonts.status==='loaded'");
+        awaitFrame(scene);
         CountDownLatch painted=new CountDownLatch(1);
         scene.onActivity(activity -> activity.webViewForTests().postVisualStateCallback(1L,
                 new android.webkit.WebView.VisualStateCallback(){
