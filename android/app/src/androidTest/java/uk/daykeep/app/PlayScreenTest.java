@@ -40,6 +40,19 @@ public class PlayScreenTest {
         assertEquals(201,result.getInt("status"));
         return result.getJSONObject("body").getString("id");
     }
+    private static boolean agendaPainted(Bitmap image){
+        // Check the evergreen header and avoid saving an older loading frame.
+        int dark=0,samples=0;
+        for(int y=170;y<500;y+=10){
+            for(int x=70;x<1000;x+=10){
+                int rgb=image.getPixel(x,y);
+                int r=(rgb>>16)&255,g=(rgb>>8)&255,b=rgb&255;
+                if(r<55 && g>38 && g<115 && g-r>19 && Math.abs(g-b)<28)dark++;
+                samples++;
+            }
+        }
+        return dark>samples/5;
+    }
     private void screen(ActivityScenario<MainActivity> scene,String name) throws Exception {
         assertEquals("true",evaluate(scene,"document.documentElement.scrollWidth<=window.innerWidth+1"));
         if (!"true".equals(InstrumentationRegistry.getArguments().getString("captureStore")))return;
@@ -58,6 +71,15 @@ public class PlayScreenTest {
         assertNotNull(bitmap);
         assertEquals(1080,bitmap.getWidth());
         assertEquals(1920,bitmap.getHeight());
+        if ("01-agenda".equals(name)){
+            for(int attempt=1;attempt<=12 && !agendaPainted(bitmap);attempt++){
+                bitmap.recycle();
+                Thread.sleep(1300);
+                bitmap=device.getUiAutomation().takeScreenshot();
+                assertNotNull(bitmap);
+            }
+            assertTrue("Agenda illustration has not reached the screen",agendaPainted(bitmap));
+        }
         try(FileOutputStream out=new FileOutputStream(new File(device.getTargetContext().getCacheDir(),name+".jpg"))){
             assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG,98,out));
         } finally {bitmap.recycle();}

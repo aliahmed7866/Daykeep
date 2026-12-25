@@ -2,9 +2,9 @@ name: Android
 on:
   push:
     branches: [main]
-    paths: ['android/**', 'daykeep/**', 'tests/**', 'scripts/emulator-checks.sh', 'scripts/play-screens.sh', '.github/workflows/android.yml']
+    paths: ['android/**', 'daykeep/**', 'tests/**', 'scripts/CheckAgenda.java', 'scripts/emulator-checks.sh', 'scripts/play-screens.sh', '.github/workflows/android.yml']
   pull_request:
-    paths: ['android/**', 'daykeep/**', 'tests/**', 'scripts/emulator-checks.sh', 'scripts/play-screens.sh', '.github/workflows/android.yml']
+    paths: ['android/**', 'daykeep/**', 'tests/**', 'scripts/CheckAgenda.java', 'scripts/emulator-checks.sh', 'scripts/play-screens.sh', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:
   contents: read

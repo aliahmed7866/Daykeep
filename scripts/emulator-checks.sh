@@ -26,6 +26,7 @@ keytool -genkeypair -keystore "$tmp/ci.p12" -storepass android -keypass android 
   --out "$tmp/ci.apk" android/app/build/outputs/apk/release/app-release-unsigned.apk
 "$signer" verify "$tmp/ci.apk"
 adb install "$tmp/ci.apk"
+javac -d "$tmp" scripts/CheckAgenda.java
 for attempt in 1 2 3
 do
   adb shell am force-stop "$package"
@@ -41,7 +42,19 @@ do
     sleep 2
   done
   test "$ready" = true
-  echo "Release cold start $attempt reached the agenda on API $api"
+  # The accessibility tree can advance before an emulator presents its first frame.
+  painted=false
+  for frame in {1..10}
+  do
+    adb exec-out screencap -p > "$tmp/start.png"
+    if java -Djava.awt.headless=true -cp "$tmp" CheckAgenda "$tmp/start.png"; then
+      painted=true
+      break
+    fi
+    sleep 2
+  done
+  test "$painted" = true
+  echo "Release cold start $attempt reached and displayed the agenda on API $api (capture $frame)"
 done
 if adb logcat -b events -d | grep -E "am_(anr|crash).*uk[.]daykeep[.]app"; then
   diagnose
