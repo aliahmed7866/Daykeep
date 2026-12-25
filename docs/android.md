@@ -1,10 +1,10 @@
 # Daykeep for Android
 
-Daykeep 1.3.0 is a self-contained Android app. It bundles its Python engine, SQLite database, interface and Latin-script OCR model. No Termux, separate server, paid AI API or bank connection is needed. The application ID is `uk.daykeep.app`; the personal release APK supports Android 8.0+ on arm64 phones. Source builds also support x86_64 for testing.
+Daykeep 1.5.0 (10500) runs on Android 8.0 or later on arm64 and x86_64. It bundles its Python engine, SQLite database, interface and Latin-script OCR model. The application ID is `uk.daykeep.app` and the target API is 36. The app is free, with no ads. You can use your agenda, scanner and reminders without an account or a separate server.
 
 ## Install and start
 
-1. Download the signed release APK to your phone and open it. If Android asks, allow installation from the app you used to download it.
+1. For a Google Play test, use the invitation link with the Google account on the tester list. If testing a signed APK directly, open it on your phone. Back up before switching install sources. The Google Play signing key and the direct APK key can differ.
 2. For an existing installation, tap **Update** to keep your records. A fresh installation starts with an empty agenda.
 3. Add a receipt, bill or watch. Daykeep offers phone alerts after you save your first confirmed deadline or active watch. You can also enable them from Today or Settings.
 4. Use Settings → Save backup regularly, especially before uninstalling or changing phones.
@@ -15,10 +15,11 @@ Daykeep uses your phone's screen lock and Android app isolation; it does not ask
 
 ## Everyday use
 
-- From **Today**, tap **Add reminder**, type a title, choose **Today**, **Tomorrow**, **In a week**, or a calendar date, and save. **More details** carries your entries into the full editor.
-- **Scan receipt** opens your phone’s camera. **Choose files** accepts one or several documents from the Android picker. You can also share several receipts from another app. Import results show which files were added, were already saved, or need attention. Tap **Review**, then **File & review next** to work through them. If a receipt needs a deadline, choose **Create a reminder** and **Save & review next**. **Open original** opens the selected file in an installed viewer.
+- Tap a day in **Today** to filter your agenda. Choose **Reminder** to start with that date or **Show all** to return to your full agenda. You can choose **Today**, **Tomorrow**, **In a week** or a calendar date and set a weekly, monthly or yearly repeat. **More details** carries your entries into the full editor.
+- If you mark a reminder complete or a bill paid by mistake, tap **Undo**. You can also reopen the record to undo its latest eligible completion. Later edits can invalidate that action.
+- **Scan** opens your phone’s camera. **Files** accepts one or several documents from the Android picker. You can also share several receipts from another app. Import results show which files were added, were already saved, or need attention. Tap **Review**, then **File & review next** to work through them. If a receipt needs a deadline, choose **Create a reminder** and **Save & review next**. **Open original** opens the selected file in an installed viewer.
 - Tap **Snooze 1 hour** on a deadline notification, or open the reminder and choose **In 1 hour** or **Tomorrow at 09:00**. Tomorrow uses your Daykeep time zone. Your due date and payment schedule stay the same. Android may delay background alerts during power saving.
-- Tap the magnifying glass on any main screen to search names, companies, recognised receipt text and watch details. A reminder opens with its due date, linked receipt and completion action.
+- Tap the magnifying glass on any main screen to search names, shops, amounts, dates, recognised receipt text and watch details. A reminder opens with its due date, linked receipt and completion action.
 - Share a single public web link to Daykeep to start a watch with its URL filled in. Review the rules and tap **Save watch**, or choose **Save as text instead**.
 - On launchers that support app shortcuts, press and hold Daykeep’s icon to add a reminder, scan a receipt or search.
 
@@ -48,7 +49,7 @@ Tap a phone alert to open its reminder or matching listing. A linked receipt is 
 
 ## Build and signing
 
-Install JDK 17 or newer, Python 3.12 and Android SDK platform 35/build tools 35.0.0. The Gradle wrapper downloads Gradle 8.13; initial builds download dependencies from their official repositories. The project uses Chaquopy 17.2.0 and bundled ML Kit text recognition 16.0.1.
+Install JDK 17 or newer, Python 3.12 and Android SDK platform 36 and Build Tools 35.0.0. Use Build Tools 36.0.0 for the release alignment check. The Gradle wrapper downloads Gradle 8.13; initial builds download dependencies from their official repositories. The project uses Chaquopy 17.2.0 and bundled ML Kit text recognition 16.0.1.
 
 ```bash
 cd android
@@ -65,7 +66,7 @@ To produce an upgrade-compatible signed release, set these environment variables
 - `DAYKEEP_KEY_PASSWORD`: its key password
 - `DAYKEEP_BUILD_PYTHON`: optional Python 3.12 executable path
 
-Then run `./gradlew -PdaykeepAbis=arm64-v8a assembleRelease` for the phone APK (omit the property for a combined arm64/x86_64 build). The signed APK appears under `app/build/outputs/apk/release/`. Without signing variables, a release build remains unsigned.
+From `android/` run `./gradlew bundleRelease assembleRelease lintRelease` to create both formats. The bundle for Google Play appears under `app/build/outputs/bundle/release/`. The direct-install APK appears under `app/build/outputs/apk/release/`. Without signing variables, a release build remains unsigned. See the [testing notes](../PLAY-TEST-1.5.0.md) before uploading.
 
 ## Verification
 

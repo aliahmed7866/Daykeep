@@ -2,9 +2,9 @@ name: Android
 on:
   push:
     branches: [main]
-    paths: ['android/**', 'daykeep/**', 'tests/**', '.github/workflows/android.yml']
+    paths: ['android/**', 'daykeep/**', 'tests/**', 'scripts/emulator-checks.sh', 'scripts/play-screens.sh', '.github/workflows/android.yml']
   pull_request:
-    paths: ['android/**', 'daykeep/**', 'tests/**', '.github/workflows/android.yml']
+    paths: ['android/**', 'daykeep/**', 'tests/**', 'scripts/emulator-checks.sh', 'scripts/play-screens.sh', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,7 +30,7 @@ jobs:
         run: node tests/test_native_frontend.cjs
       - name: Build and lint
         working-directory: android
-        run: ./gradlew --no-daemon assembleDebug lintDebug assembleDebugAndroidTest
+        run: ./gradlew --no-daemon assembleDebug lintDebug assembleDebugAndroidTest assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: Daykeep-development-debug-apk-${{ matrix.api }}
@@ -50,9 +50,7 @@ jobs:
           api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
-          script: |
-            android/gradlew -p android :app:connectedDebugAndroidTest
-            if [ "${{ matrix.api }}" = "35" ]; then bash scripts/play-screens.sh; fi
+          script: bash scripts/emulator-checks.sh
       - name: Save Android phone screenshots
         if: matrix.api == 35
         uses: actions/upload-artifact@v4
